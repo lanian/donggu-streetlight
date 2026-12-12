@@ -11,7 +11,7 @@
   let editConflict = null;
   let drivingSession = null, drivingToken = 0, routeRequest = 0;
   const clone = value => JSON.parse(JSON.stringify(value));
-  const state = { orders: [], inventory: [], reports: [], settings: { inspectionDays: 90, privacyDays: 90 }, loaded: false, error: '', at: 0, filter: 'open', mine: false, deadline: 'all', urgent: false, workDong: '전체', show: 40, cursor: null, hasMore: false, workQueryKey: '', queryAt: Date.now(), workMeta: null, draft: null, completion: null, edit: null, currentOrder: null, reportVersions: {}, lightVersion: null, plan: null, planRevision: null, dueFilter: 'needed', dueDong: '전체', dueShow: 60, dueSort: 'priority', pos: null, planPick: new Set(), workPick: new Map(), bulk: null, jobs: [], drafts: [] };
+  const state = { orders: [], inventory: [], reports: [], settings: { inspectionDays: 90, privacyDays: 90 }, loaded: false, error: '', at: 0, filter: 'open', mine: false, deadline: 'all', urgent: false, unacknowledged: false, workDong: '전체', show: 40, cursor: null, hasMore: false, workQueryKey: '', queryAt: Date.now(), workMeta: null, draft: null, completion: null, edit: null, currentOrder: null, reportVersions: {}, lightVersion: null, plan: null, planRevision: null, dueFilter: 'needed', dueDong: '전체', dueShow: 60, dueSort: 'priority', pos: null, planPick: new Set(), workPick: new Map(), bulk: null, jobs: [], drafts: [] };
   const uuid = prefix => prefix + '-' + (root.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   const E = value => api.esc(value), Q = selector => document.querySelector(selector);
   const time = value => value ? api.fmtDT(value) : '미지정';
@@ -32,8 +32,15 @@
   function ownsContext(owner) { return !!owner && api === owner.api && api.state().me === owner.actor && api.database() === owner.database && api.firebase() === owner.firebase && root.DGOffline === owner.offline && root.DGOffline.ready && root.DGOffline.namespace === owner.namespace; }
   function requireOwner(owner) { if (!ownsContext(owner)) throw Object.assign(new Error('계정이나 저장소가 바뀌어 이전 작업을 현재 계정에서 처리하지 않았어요.'), { code: 'account-changed' }); }
   function draftOwner(d) { let owner = draftOwners.get(d); if (!owner) { owner = captureOwner(); draftOwners.set(d, owner); } return owner; }
-  function workFilters() { return { status: state.filter, mine: state.mine, deadline: state.deadline, urgent: state.urgent, dong: state.workDong }; }
+  function workFilters() { return { status: state.filter, mine: state.mine, deadline: state.deadline, urgent: state.urgent, unacknowledged: state.unacknowledged, dong: state.workDong }; }
   function filterKey() { return JSON.stringify(workFilters()); }
+  function applyShortcut(key, mine) {
+    const deadline = ['today', 'overdue'].includes(key) ? key : 'all';
+    Object.assign(state, { filter: 'open', mine, deadline, urgent: key === 'urgent', unacknowledged: key === 'unacknowledged', workDong: '전체',
+      show: 40, error: '', offlineError: false, workQueryKey: '' });
+    // A pending request for the previous filters must not replace the selected work list.
+    if (loading) reloadRequested = true;
+  }
   function selectedOrders(rows = state.orders) { return C.filterOrders(rows, workFilters(), { user: api.state().me, byId: api.byId, inDong: api.inDong, now: state.queryAt }); }
   function sourceText(metadata) {
     if (!metadata) return '조회 전';
@@ -142,7 +149,7 @@
     let base = api.database().collection('workOrders');
     for (const [field, op, value] of query.where) base = base.where(field, op, value);
     for (const [field, direction] of query.orderBy) base = base.orderBy(field, direction);
-    subscriptions.work = watchCollection('workOrders', base.limit(size), () => load(true));
+    subscriptions.work = watchCollection('workOrders', base.limit(size), () => { api.invalidateWorkCounts?.(); load(true); });
   }
   function bindReportUpdates(lightId) {
     if (!subscriptions || watchedReportId === lightId) return;
@@ -180,11 +187,14 @@
   }
   function view() {
     ensure(); const rows = state.workQueryKey === filterKey() ? selectedOrders() : [], pending = state.jobs.filter(j => j.kind === 'work' && j.state !== 'synced').length;
-    return '<div class="panel"><div class="split"><button class="btn sodium" data-dg="new-work"' + (!admin() || !supported() ? ' disabled' : '') + '>작업 지시 등록</button><button class="btn ghost" data-dg="refresh">새로고침</button><button class="btn ghost" data-dg="attention-work">미확인·긴급 알림함</button><button class="btn ghost" data-pm="open">정기점검 계획</button><button class="btn ghost" data-dg="work-csv">CSV</button></div>' +
+    const compact = root.document?.documentElement?.classList?.contains('dev-field') && root.matchMedia?.('(max-height: 800px)').matches;
+    const active = [state.mine && '내 담당', state.unacknowledged && '배정 미확인', state.urgent && '긴급', { today: '오늘 기한', overdue: '기한 초과' }[state.deadline], state.workDong !== '전체' && state.workDong, C.STATES[state.filter] || (state.filter === 'open' ? '미완료' : '전체 기록')].filter(Boolean).join(' · ');
+    const start = compact ? '<details id="woOptions"><summary>조회 조건·도구 <small>' + E(active) + '</small></summary>' : '';
+    return '<div class="panel">' + start + '<div class="split">' + (admin() ? '<button class="btn sodium" data-dg="new-work"' + (!supported() ? ' disabled' : '') + '>작업 지시 등록</button>' : '') + '<button class="btn ghost" data-dg="refresh">새로고침</button><button class="btn ghost" data-dg="attention-work">미확인·긴급 알림함</button><button class="btn ghost" data-pm="open">정기점검 계획</button><button class="btn ghost" data-dg="work-csv">CSV</button></div>' +
       (!supported() ? '<p class="notice">작업 배정과 검수는 이 기기 저장 또는 Firebase 공유 저장에서 사용할 수 있어요.</p>' : '') +
       '<label class="f" for="woFilter">처리 상태</label><select class="f-in" id="woFilter"><option value="open"' + (state.filter === 'open' ? ' selected' : '') + '>미완료 전체</option><option value="all"' + (state.filter === 'all' ? ' selected' : '') + '>전체 기록</option>' + Object.entries(C.STATES).map(([v, t]) => '<option value="' + v + '"' + (state.filter === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
       '<div class="grid2"><select class="f-in" id="woDeadline" aria-label="완료 기한">' + Object.entries({ all: '기한 전체', today: '오늘 기한 (KST)', overdue: '기한 초과' }).map(([v,t]) => '<option value="' + v + '"' + (state.deadline === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select><select class="f-in" id="woDong" aria-label="작업 대상 동">' + api.dongOptions(state.workDong) + '</select></div><label class="f"><input type="checkbox" id="woUrgent"' + (state.urgent ? ' checked' : '') + '> 긴급 작업만</label>' +
-      '<label class="f"><input type="checkbox" id="woMine"' + (state.mine ? ' checked' : '') + '> 내 담당만</label><p class="muted">' + (state.loaded && state.workQueryKey === filterKey() ? sourceText(state.workMeta) + ' · 조회된 ' + rows.length + '건' + (state.hasMore ? ' · 뒤에 자료가 더 있어요' : ' · 조회 범위 끝까지 확인') : '불러오는 중…') + (pending ? ' · 저장 대기 ' + pending + '건' : '') + '</p><div class="split"><button class="btn ghost" data-dg="work-map">조건 전체 지도</button><button class="btn ghost" data-dg="work-plan">조건 전체 방문 계획</button></div><p class="muted">목록은 페이지로 읽고 지도·CSV·방문 계획은 같은 조건의 전체 작업을 조회해요. 오늘 기한은 한국 시간 기준이에요.</p></div>' +
+      '<label class="f"><input type="checkbox" id="woMine"' + (state.mine ? ' checked' : '') + '> 내 담당만</label><label class="f"><input type="checkbox" id="woUnacknowledged"' + (state.unacknowledged ? ' checked' : '') + '> 배정 미확인만</label><p class="muted">' + (state.loaded && state.workQueryKey === filterKey() ? sourceText(state.workMeta) + ' · 조회된 ' + rows.length + '건' + (state.hasMore ? ' · 뒤에 자료가 더 있어요' : ' · 조회 범위 끝까지 확인') : '불러오는 중…') + (pending ? ' · 저장 대기 ' + pending + '건' : '') + '</p><div class="split"><button class="btn ghost" data-dg="work-map">조건 전체 지도</button><button class="btn ghost" data-dg="work-plan">조건 전체 방문 계획</button></div><p class="muted">목록은 페이지로 읽고 지도·CSV·방문 계획은 같은 조건의 전체 작업을 조회해요. 오늘 기한은 한국 시간 기준이에요.</p>' + (compact ? '</details>' : '') + '</div>' +
       (state.error ? '<div class="notice" role="alert">' + E(state.error) + '</div>' : '') + preparedPanel() +
       bulkControl() + '<div class="list">' + rows.slice(0, state.show).map(workRow).join('') + '</div>' +
       (state.loaded && state.workQueryKey === filterKey() && !rows.length ? '<div class="empty">선택한 조건의 작업이 없어요.</div>' : '') + (rows.length > state.show || state.hasMore ? '<button class="btn ghost block" data-dg="more-work">다음 작업 더 보기</button>' : '');
@@ -324,6 +334,11 @@
       if (source.cancelled || source.pending || source.lightId !== lightId) { api.toast('사진 작업이 취소되거나 시설이 바뀌었어요. 확인한 뒤 다시 첨부해 주세요.'); break; }
       if (values.length + existing >= 6) { api.toast('사진은 전후 각각 최대 6장까지예요.'); break; }
       values.push({ id: uuid('work-photo'), data: { lightId, code: light.code, dong: light.dong || '', workId, kind: 'work', data: image.data, label: before ? '조치 전' : '조치 후', note: '', w: image.w, h: image.h, at: Date.now(), by: api.state().me } });
+      if (!before && ownerForm(source, 'workCompletion') && Q('#woAfter')?.getAttribute?.('aria-invalid') === 'true') {
+        clearEvidenceError(Q('#woAfter'));
+        if (!Q('#woRetryCompletion')) Q('#woPhotoNotice')?.insertAdjacentHTML('afterend',
+          '<button class="btn ghost" type="button" id="woRetryCompletion" data-dg="retry-completion">검수 다시 요청</button>');
+      }
       if (image.warning && ownerForm(source, before ? 'workDraft' : 'workCompletion') && Q('#woPhotoNotice')) Q('#woPhotoNotice').textContent = image.warning;
       await writeDraft(source, before ? 'workDraft' : 'workCompletion');
       if ((before ? state.draft : state.completion) === source) { const box = Q(before ? '#woBeforePreview' : '#woAfterPreview'); if (box) box.innerHTML = photoPreviews(values); }
@@ -634,7 +649,7 @@
       ((order.parts || []).length ? '<h3>' + (['draft', 'assigned', 'in_progress'].includes(order.status) ? '예정 자재' : '기록한 사용 자재') + '</h3><div class="dg-table"><table><thead><tr><th>자재</th><th>수량</th><th>단가 (원)</th></tr></thead><tbody>' + order.parts.map(part => '<tr><td>' + E(part.name) + (part.inventoryId ? '<small>재고 연동</small>' : '') + '</td><td>' + E(part.qty) + '</td><td>' + Number(part.unitCost).toLocaleString() + '</td></tr>').join('') + '</tbody></table></div>' : '') + '<p>' + (['draft', 'assigned', 'in_progress'].includes(order.status) ? '예정 자재 비용 ' : '자재 비용 ') + Number(order.costTotal || 0).toLocaleString() + '원</p>' + (order.measurements || []).map(m => '<p>실측 조도 ' + E(m.lux) + ' lux · ' + time(m.at) + ' · ' + E(m.note) + '</p>').join('') +
       (order.verificationNote ? '<p class="notice">검수 의견: ' + E(order.verificationNote) + '</p>' : '') +
       (admin() && allowed.includes('assigned') ? '<label class="f" for="woReassign">담당자</label><select class="f-in" id="woReassign">' + staffOptions(order.assignedTo) + '</select><label class="f" for="woNewDue">완료 기한</label><input class="f-in" type="date" id="woNewDue" value="' + dateInput(order.dueAt) + '">' : '') +
-      (allowed.includes('completed') ? '<h3>작업 완료 요청</h3>' + causeActionControls(completion) + '<label class="f" for="woCompletionNote">조치 내용</label><textarea class="f-in" id="woCompletionNote" maxlength="2000">' + E(completion.note) + '</textarea><label class="f" for="woAfter">조치 후 사진 (필수, 최대 6장)</label><input type="file" id="woAfter" accept="image/*" multiple><div id="woAfterPreview" class="pstrip">' + photoPreviews(completion.photos) + '</div><p id="woPhotoNotice" class="muted" role="status"></p>' +
+      (allowed.includes('completed') ? '<h3>작업 완료 요청</h3>' + causeActionControls(completion) + '<label class="f" for="woCompletionNote">조치 내용 (필수)</label><textarea class="f-in" id="woCompletionNote" maxlength="2000">' + E(completion.note) + '</textarea><label class="f" for="woAfter">조치 후 사진 (필수, 최대 6장)</label><input type="file" id="woAfter" accept="image/*" multiple><div id="woAfterPreview" class="pstrip">' + photoPreviews(completion.photos) + '</div><p id="woPhotoNotice" class="muted" role="status"></p>' +
       '<h3>사용 자재</h3><div class="grid2"><select class="f-in" id="woStockPart" aria-label="등록 자재"><option value="">직접 입력</option>' + state.inventory.map(p => '<option value="' + E(p.id) + '">' + E(p.name) + ' · 재고 ' + p.quantity + E(p.unit) + '</option>').join('') + '</select><input class="f-in" id="woPartName" placeholder="자재명" aria-label="자재명"></div><div class="grid2"><input class="f-in" id="woPartQty" type="number" min="0.001" step="0.001" value="1" aria-label="사용 수량"><input class="f-in" id="woPartCost" type="number" min="0" value="0" aria-label="단가(원)"></div><button class="btn ghost sm" data-dg="add-part">자재 추가</button><div class="dg-table"><table><thead><tr><th>자재</th><th>수량</th><th>단가</th><th>관리</th></tr></thead><tbody id="woParts">' + partRows(completion.parts) + '</tbody></table></div><p class="muted">재고 연동 자재는 관리자의 완료 검수 시 출고돼요.</p>' +
       '<h3>조도계 실측 (선택)</h3><div class="grid2"><input class="f-in" id="woLux" type="number" min="0" max="200000" step="0.1" placeholder="lux" aria-label="실측 조도"><input class="f-in" id="woLuxNote" maxlength="300" placeholder="측정 위치·기기·조건" aria-label="실측 조건"></div><button class="btn ghost sm" data-dg="add-lux">실측 추가</button><div id="woMeasurements">' + measureRows(completion.measurements) + '</div><p class="muted">조도계로 측정한 값을 입력해요. 지도 밝기 예측과 별도로 보관돼요.</p>' : '') +
       (admin() && order.status === 'completed' ? '<h3>완료 검수</h3><label class="f" for="woVerification">검수 의견 / 보완 사유</label><textarea class="f-in" id="woVerification" maxlength="2000"></textarea><label class="f" for="woFacilityStatus">검수 후 시설 상태</label><select class="f-in" id="woFacilityStatus"><option value="">현재 시설 상태 유지</option>' + options(['정상', '점검필요', '고장', '수리중'], '') + '</select><label class="f"><input type="checkbox" id="woCloseReports"> 연결된 신고도 완료 처리하고 연락처 삭제</label>' : '') +
@@ -655,6 +670,22 @@
     else if (!d.holdDraft || JSON.stringify(d.holdDraft) === d.holdBaseline) return;
     await writeDraft(d, 'workCompletion');
   }
+  function clearEvidenceError(input) {
+    if (input?.getAttribute?.('aria-describedby') !== 'woEvidenceError') return;
+    input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby');
+    Q('#woEvidenceError')?.remove();
+  }
+  function showEvidenceError(form, error) {
+    const id = { afterPhotos: 'woAfter', completionNote: 'woCompletionNote', diagnosis: 'woDiagnosis', repairAction: 'woRepairAction' }[error.field];
+    const input = id && form.querySelector('#' + id);
+    if (!input) throw error;
+    clearEvidenceError(form.querySelector('[aria-describedby="woEvidenceError"]'));
+    const hint = document.createElement('p');
+    hint.id = 'woEvidenceError'; hint.className = 'inspection-error'; hint.setAttribute('role', 'alert');
+    input.after(hint); hint.textContent = error.message;
+    input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', hint.id);
+    input.focus({ preventScroll: true }); input.scrollIntoView({ block: 'center' });
+  }
   async function transitionWork(button) {
     const order = state.currentOrder, d = state.completion, form = ownerForm(d, 'workCompletion');
     if (!order || order.id !== button.dataset.id || !form || d.pending) return;
@@ -662,11 +693,12 @@
     if (d.photoTasks) return api.toast('첨부 사진을 처리한 뒤 저장해 주세요.');
     const target = button.dataset.status;
     if (Q('#woCompletionNote')) await persistCompletion();
-    if (!ownsContext(owner) || ownerForm(d, 'workCompletion') !== form || state.currentOrder !== order) return;
+    if (!ownsContext(owner) || ownerForm(d, 'workCompletion') !== form || state.currentOrder !== order || d.pending || d.photoTasks) return;
     const input = { expectedRevision: order.revision, ...(Q('#woReassign') ? { assignedTo: Q('#woReassign').value, dueAt: dueValue(Q('#woNewDue').value) } : {}),
       completionNote: d.note, afterPhotos: [...(d.existingPhotos || []), ...d.photos.map(p => p.id)],
       parts: clone(d.parts), measurements: clone(d.measurements), verificationNote: Q('#woVerification') ? Q('#woVerification').value : '', ...(target === 'completed' && Q('#woDiagnosis') ? { diagnosis: d.diagnosis, repairAction: d.repairAction } : {}) };
-    C.transition(order, target, input, api.state().me, admin(), Date.now());
+    try { C.transition(order, target, input, api.state().me, admin(), Date.now()); }
+    catch (error) { if (target === 'completed' && error.field) return showEvidenceError(form, error); throw error; }
     if (['cancelled', 'verified'].includes(target) && !await ask(target === 'verified' ? '조치 후 원본 사진과 조치 내용을 확인했나요? 검수 승인 시 연결된 자재 재고도 반영돼요.' : '이 작업을 취소해요. 처리 이력은 유지돼요.', target === 'verified' ? { title: '검수 승인', ok: '확인했어요, 승인' } : { title: '작업을 취소할까요?', ok: '작업 취소', cancel: '돌아가기', danger: true })) return;
     requireOwner(owner);
     const job = { id: uuid('command'), kind: 'transition', workId: order.id, target, actor: owner.actor, at: Date.now(), input, photos: target === 'completed' ? clone(d.photos) : [], facilityStatus: Q('#woFacilityStatus') ? Q('#woFacilityStatus').value : '', lightUpdatedAt: state.lightVersion, closeReports: !!(Q('#woCloseReports') && Q('#woCloseReports').checked), draftKey: d.storageId };
@@ -927,11 +959,15 @@
     catch (error) { Object.assign(plan, before); relegs(plan); notify(); throw new Error('방문 순서를 저장하지 못했어요. ' + (error.message || '')); }
     notify(); return planMapView(plan);
   }
+  // A single submission can emit queued, sending and final states within one set of draft reads.
+  let queueRequest = 0;
   async function refreshQueue() {
+    const request = ++queueRequest;
     if (!root.DGOffline.ready) return;
-    const owner = captureOwner(), jobs = await owner.offline.jobs(); if (!ownsContext(owner)) return;
+    const owner = captureOwner(), current = () => request === queueRequest && ownsContext(owner);
+    const jobs = await owner.offline.jobs(); if (!current()) return;
     const kinds = await Promise.all(['draft', 'patrol', 'patrolTargets', 'inventoryDraft', 'assetDraft', 'preventiveDraft', 'workDraft', 'workCompletion', 'workEdit', 'lightingDraft', 'lightingTaskDraft', 'lightingAreaDraft'].map(kind => owner.offline.list(kind)));
-    if (!ownsContext(owner)) return;
+    if (!current()) return;
     state.jobs = jobs; state.drafts = kinds.flat(); notify();
   }
   function queueView() {
@@ -965,7 +1001,12 @@
     if (action === 'more-work') { state.show += 60; if (state.hasMore) await load(false, true); return notify(); }
     if (action === 'create-work') return createWork(button);
     if (action === 'transition-work') return transitionWork(button);
-    if (action === 'remove-work-photo') { const source = Q('#woNewForm') ? state.draft : state.completion; if (!source || source.pending) return; source.photos = source.photos.filter(p => p.id !== button.dataset.id); const box = Q(Q('#woNewForm') ? '#woBeforePreview' : '#woAfterPreview'); if (box) box.innerHTML = photoPreviews(source.photos); return Q('#woNewForm') ? persistNew() : persistCompletion(); }
+    if (action === 'retry-completion') {
+      const form = ownerForm(state.completion, 'workCompletion');
+      if (form && form.contains(button)) form.querySelector('[data-dg="transition-work"][data-status="completed"]')?.click();
+      return;
+    }
+    if (action === 'remove-work-photo') { const source = Q('#woNewForm') ? state.draft : state.completion; if (!source || source.pending) return; source.photos = source.photos.filter(p => p.id !== button.dataset.id); if (source === state.completion && !source.photos.length) Q('#woRetryCompletion')?.remove(); const box = Q(Q('#woNewForm') ? '#woBeforePreview' : '#woAfterPreview'); if (box) box.innerHTML = photoPreviews(source.photos); return Q('#woNewForm') ? persistNew() : persistCompletion(); }
     if (action === 'add-planned-part' || action === 'remove-planned-part') {
       const edit = !!Q('#woEditForm'), kind = edit ? 'workEdit' : 'workDraft', d = edit ? readEdit() : readNew();
       if (!d || d.pending || !ownerForm(d, kind)) return;
@@ -1007,7 +1048,7 @@
     if (action === 'plan-csv') return download('동구_방문계획', [['순서', '시설', '시설ID', '법정동', '위도', '경도', '앞 방문지에서 직선m', '방문', '연결 작업ID'], ...state.plan.stops.map((p, i) => [i + 1, p.code, p.id, p.dong, p.lat, p.lng, i ? p.distanceFromPrevious : '', stopDone(state.plan, p) ? (p.visited ? '방문' : '점검 완료') : '미방문', (p.workIds || []).join(' · ')])]);
     if (['work-csv', 'work-map', 'work-plan'].includes(action)) {
       const { rows, metadata } = await fullSelectedOrders();
-      if (action === 'work-csv') return download('동구_보수작업', [['조회 조건', [(C.STATES[state.filter] || (state.filter === 'open' ? '미완료 전체' : '전체 기록')), state.workDong, state.mine ? '내 담당' : '담당 전체', state.urgent ? '긴급' : '우선순위 전체', { all: '기한 전체', today: '오늘 기한 KST', overdue: '기한 초과' }[state.deadline]].join(' · ')], ['자료 출처', sourceText(metadata)], ['작업', '작업ID', '시설', '시설ID', '담당', '상태', '기한', '비용', '완료'], ...rows.map(w => [w.title, w.id, w.code, w.lightId, label(w.assignedTo), C.STATES[w.status], time(w.dueAt), w.costTotal, time(w.verifiedAt)])]);
+      if (action === 'work-csv') return download('동구_보수작업', [['조회 조건', [(C.STATES[state.filter] || (state.filter === 'open' ? '미완료 전체' : '전체 기록')), state.workDong, state.mine ? '내 담당' : '담당 전체', state.urgent ? '긴급' : '우선순위 전체', ...(state.unacknowledged ? ['배정 미확인'] : []), { all: '기한 전체', today: '오늘 기한 KST', overdue: '기한 초과' }[state.deadline]].join(' · ')], ['자료 출처', sourceText(metadata)], ['작업', '작업ID', '시설', '시설ID', '담당', '상태', '기한', '비용', '완료'], ...rows.map(w => [w.title, w.id, w.code, w.lightId, label(w.assignedTo), C.STATES[w.status], time(w.dueAt), w.costTotal, time(w.verifiedAt)])]);
       const points = workLights(rows);
       if (action === 'work-map') return api.openMap('custom', { title: '보수 작업 · 선택 조건 전체', pts: points });
       if (!points.length) throw new Error('조건에 맞는 방문 시설이 없어요.');
@@ -1061,6 +1102,7 @@
     if (root.addEventListener) root.addEventListener('online', () => { if (state.error && state.offlineError && !loading) { state.error = ''; state.offlineError = false; notify(); load(true); } });
     document.addEventListener('click', e => { const button = e.target.closest('[data-dg]'); if (!button) return; Promise.resolve().then(() => handle(button)).catch(error => api.toast(error.message || '처리하지 못했어요.')); });
     document.addEventListener('input', e => {
+      if (['woCompletionNote', 'woDiagnosis', 'woRepairAction'].includes(e.target.id) && e.target.value.trim()) clearEvidenceError(e.target);
       if (e.target.id === 'woLight') { const dl = Q('#woLightChoices'); if (dl) dl.innerHTML = lightSuggestions(e.target.value); }
       if (e.target.closest('#woNewForm') === ownerForm(state.draft, 'workDraft')) persistNew().catch(error => api.toast(error.message));
       if (e.target.closest('#woEditForm') === ownerForm(state.edit, 'workEdit')) persistEdit().catch(error => api.toast(error.message));
@@ -1070,9 +1112,9 @@
       (async () => {
         if (e.target.id === 'woBefore') { if (e.target.closest('#woNewForm') === ownerForm(state.draft, 'workDraft')) return addPhotos(e.target.files, true); return; }
         if (e.target.id === 'woAfter') { if (e.target.closest('#woDetail') === ownerForm(state.completion, 'workCompletion')) return addPhotos(e.target.files, false); return; }
-        if (['woFilter', 'woMine', 'woDeadline', 'woUrgent', 'woDong'].includes(e.target.id)) {
-          const names = { woFilter: 'filter', woMine: 'mine', woDeadline: 'deadline', woUrgent: 'urgent', woDong: 'workDong' };
-          state[names[e.target.id]] = ['woMine', 'woUrgent'].includes(e.target.id) ? e.target.checked : e.target.value;
+        if (['woFilter', 'woMine', 'woDeadline', 'woUrgent', 'woUnacknowledged', 'woDong'].includes(e.target.id)) {
+          const names = { woFilter: 'filter', woMine: 'mine', woDeadline: 'deadline', woUrgent: 'urgent', woUnacknowledged: 'unacknowledged', woDong: 'workDong' };
+          state[names[e.target.id]] = ['woMine', 'woUrgent', 'woUnacknowledged'].includes(e.target.id) ? e.target.checked : e.target.value;
           state.show = 40; state.error = ''; notify(); await load(true); return;
         }
         if (e.target.dataset.workPick) { const id = e.target.dataset.workPick, order = state.orders.find(row => row.id === id); if (e.target.checked && editable(order)) state.workPick.set(id, clone(order)); else state.workPick.delete(id); const count = Q('#woPickCount'); if (count) count.textContent = '직접 선택한 작업 ' + state.workPick.size + '건'; for (const button of document.querySelectorAll('[data-dg="bulk-work"], [data-dg="clear-work-pick"]')) button.disabled = !state.workPick.size; e.target.closest('.dg-work-choice')?.classList.toggle('picked', e.target.checked); return; }
@@ -1097,6 +1139,7 @@
     });
     root.DGOffline.subscribe(event => {
       if (event.type === 'synced' && event.job.kind === 'work') {
+        api.invalidateWorkCounts?.();
         const payload = event.job.payload;
         if (payload && ['acknowledge', 'hold', 'resume'].includes(payload.kind)) finishProcessDraft(payload).catch(error => api.toast(error.message));
         else if (payload && (['create', 'transition', 'update'].includes(payload.kind))) {
@@ -1142,6 +1185,6 @@
     }
     if (ownsContext(owner)) await refreshQueue();
   }
-  root.DGOperations = { attach, ready, load, view, dueView, queueView, openWork, openEdit, openAttention, newWork, submit, download, refreshQueue, state, uuid, workFilters, selectedOrders, fullSelectedOrders, workLights, loadReports, readOrder, sourceText, subscribeUpdates, hasActiveDraft, persistActive, persistNew, persistCompletion, persistEdit, writeDraft, clearWorkDraft,
+  root.DGOperations = { attach, ready, load, view, dueView, queueView, openWork, openEdit, openAttention, newWork, submit, download, refreshQueue, state, uuid, workFilters, selectedOrders, fullSelectedOrders, workLights, loadReports, readOrder, sourceText, subscribeUpdates, applyShortcut, hasActiveDraft, persistActive, persistNew, persistCompletion, persistEdit, writeDraft, clearWorkDraft,
     inspectionState: light => C.inspectionState(light, Number(state.settings.inspectionDays) || 90, Date.now()) };
 })(globalThis);

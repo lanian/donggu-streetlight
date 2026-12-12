@@ -22,6 +22,11 @@
   const option = (values, selected) => Object.entries(values).map(([value, label]) => '<option value="' + E(value) + '"' + (value === selected ? ' selected' : '') + '>' + E(label) + '</option>').join('');
   const heading = title => '<div class="sheet-head"><div><h3>' + E(title) + '</h3><p class="muted">검토 범위 설정이며 밝음 판정 아님</p></div><button class="x" data-close aria-label="닫기">×</button></div>';
   const pointValid = p => p && p.lat !== '' && p.lng !== '' && Number.isFinite(+p.lat) && Math.abs(+p.lat) <= 85 && Number.isFinite(+p.lng) && Math.abs(+p.lng) <= 180;
+  function areaSize(record) {
+    if (record.shape === 'circle') return '반경 ' + E(record.radius) + 'm';
+    const line = Core.editableLine(record);
+    return line ? '도로 중심선 ' + line.points.length + '점 · 전체 폭 ' + line.width + 'm' : '다각형 경계 ' + record.vertices.length + '점';
+  }
   const verticesText = vertices => (vertices || []).map(p => p.lat + ', ' + p.lng).join('\n');
   function parseVertices(value) {
     const lines = String(value || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
@@ -108,12 +113,12 @@
   function view() {
     if (!state.loaded && !state.error && !loading) queueMicrotask(load);
     const rows = filtered(), active = state.records.filter(r => !r.disabled);
-    return '<div id="laList"><div class="panel"><h3>밝기 검토 제외 구역</h3><p>산·숲처럼 조명 검토가 필요 없는 범위를 직접 지정해요. 제외 구역 안의 실제 보행로는 예외 포함으로 남겨 둘 수 있어요.</p><p class="muted">검토 범위 설정이며 밝음 판정 아님. 시설·광원·현장 관찰은 지우지 않으며, 어두움·관찰 충돌 지점은 별도로 확인해요.</p>' +
-      '<div class="split">' + (canWrite() ? '<button class="btn" data-la="new">새 제외 구역</button><button class="btn ghost" data-la="new-include">보행로 예외 추가</button>' : '<p class="muted">구역 변경은 관리자 권한이 필요해요.</p>') + '<button class="btn ghost" data-la="reload">새로고침</button><button class="btn ghost" data-asec="light">밝기 검토로</button></div>' +
+    return '<div id="laList"><div class="panel"><h3>밝기 검토 제외 구역</h3><p>산·숲, 사유지, 도로처럼 밝기 검토에서 제외할 범위를 지정해요. 제외 구역 안의 실제 보행로는 예외 포함으로 남겨 둘 수 있어요.</p><p class="muted">밝기 검토 후보에만 적용해요. 순찰·등 상세의 주변 밝기는 그대로예요. 시설·광원·현장 관찰은 지우지 않으며, 어두움·관찰 충돌 지점은 별도로 확인해요.</p>' +
+      '<div class="split">' + (canWrite() ? '<button class="btn" data-la="new">새 제외 구역</button><button class="btn ghost" data-la="new-line">도로 따라 추가</button><button class="btn ghost" data-la="new-include">보행로 예외 추가</button>' : '<p class="muted">구역 변경은 관리자 권한이 필요해요.</p>') + '<button class="btn ghost" data-la="reload">새로고침</button><button class="btn ghost" data-asec="light">밝기 검토로</button></div>' +
       (state.drafts.length ? '<details><summary>작성 중인 구역 ' + state.drafts.length + '건</summary>' + state.drafts.map(d => '<p>' + E(d.value?.data?.label || '이름 미입력 구역') + ' <button class="btn ghost sm" data-la="resume" data-id="' + E(d.id) + '">이어쓰기</button></p>').join('') + '</details>' : '') +
       '<label class="f" for="laSearch">구역 이름·사유 검색</label><input class="f-in" id="laSearch" type="search" value="' + E(state.search) + '" placeholder="예: 산, 주차장, 보행로"><label class="f" for="laFilter">구역 보기</label><select class="f-in" id="laFilter">' + option({ active: '적용 중 전체', exclude: '제외 구역', include: '보행로 예외', disabled: '해제한 구역', all: '전체 기록' }, state.filter) + '</select>' +
       (state.error ? '<p class="notice" role="alert">현재 구역을 확인하지 못했어요: ' + E(state.error) + ' · 새로고침 후 검토해 주세요.</p>' : '<p class="muted">적용 중 제외 ' + active.filter(r => r.effect === 'exclude').length + '곳 · 보행로 예외 ' + active.filter(r => r.effect === 'include').length + '곳 · 현재 보기 ' + rows.length + '곳</p>') + '</div>' +
-      rows.slice(0, state.show).map(r => '<article class="panel"><div class="split"><b>' + E(r.label) + '</b><span class="chip">' + E(r.disabled ? '적용 해제' : EFFECTS[r.effect]) + '</span></div><p>' + E(REASONS[r.reason]) + ' · ' + (r.shape === 'circle' ? '반경 ' + E(r.radius) + 'm' : '다각형 경계 ' + r.vertices.length + '점') + '</p>' + (r.note ? '<p>' + E(r.note) + '</p>' : '') + '<p class="muted">수정 ' + E(time(r.updatedAt)) + ' · ' + E(api.state().names?.[r.updatedBy] || r.updatedBy) + '</p><button class="btn ghost sm" data-la="edit" data-id="' + E(r.id) + '">' + (canWrite() ? '지도 확인·수정' : '지도·범위 보기') + '</button></article>').join('') +
+      rows.slice(0, state.show).map(r => '<article class="panel"><div class="split"><b>' + E(r.label) + '</b><span class="chip">' + E(r.disabled ? '적용 해제' : EFFECTS[r.effect]) + '</span></div><p>' + E(REASONS[r.reason]) + ' · ' + areaSize(r) + '</p>' + (r.note ? '<p>' + E(r.note) + '</p>' : '') + '<p class="muted">수정 ' + E(time(r.updatedAt)) + ' · ' + E(api.state().names?.[r.updatedBy] || r.updatedBy) + '</p><button class="btn ghost sm" data-la="edit" data-id="' + E(r.id) + '">' + (canWrite() ? '지도 확인·수정' : '지도·범위 보기') + '</button></article>').join('') +
       (!rows.length && state.loaded ? '<p class="empty">이 조건의 구역이 없어요.</p>' : '') + (rows.length > state.show ? '<button class="btn ghost block" data-la="more">더 보기 · ' + (rows.length - state.show) + '곳 남음</button>' : '') + '</div>';
   }
   function readForm(draft = state.draft) {
@@ -176,8 +181,10 @@
     return receipt?.recordId === draft.recordId && receipt.by === actor() && receipt.revision === draft.expectedRevision + 1;
   }
   function fromRecord(record, draftRevision = null, returnSection = 'lightingareas') {
-    const data = Core.normalize(record);
-    return { recordId: record.id, expectedRevision: record.revision, data, polygonText: verticesText(data.vertices), readonly: !canWrite(), pending: null, draftRevision, returnSection };
+    const data = Core.normalize(record), line = Core.editableLine(record);
+    const draft = { recordId: record.id, expectedRevision: record.revision, data, polygonText: verticesText(data.vertices), readonly: !canWrite(), pending: null, draftRevision, returnSection };
+    if (line) { data.shape = 'line'; draft.linePoints = line.points; draft.lineWidth = line.width; }
+    return draft;
   }
   async function discardDraft(id) {
     await writes.catch(() => {});
@@ -208,10 +215,11 @@
     if (resume && !saved && !old) fail('이어 쓸 구역 초안이 없어요.');
     const useSaved = saved && (resume || saved.pending || await ask('이 구역의 작성 중인 초안을 이어 쓸까요?', { ok: '이어 쓰기', cancel: '새로 시작' }));
     if (useSaved) { state.draft = saved; state.draft.readonly = !canWrite(); }
+    else if (old) state.draft = fromRecord(old, saved?.draftRevision ?? null, input?.returnSection);
     else {
       const effect = input?.effect === 'include' ? 'include' : 'exclude';
-      const data = old ? Core.normalize(old) : { label: input?.label || '', effect, reason: input?.reason || (effect === 'include' ? 'public_path' : 'mountain'), note: input?.note || '', shape: input?.shape || 'circle', lat: input?.lat ?? '', lng: input?.lng ?? '', radius: input?.radius ?? 25, vertices: input?.vertices || [], disabled: false };
-      state.draft = { recordId: old?.id || uid('lighting-area'), expectedRevision: old?.revision || 0, data, polygonText: verticesText(data.vertices), readonly: !canWrite(), pending: null, draftRevision: saved?.draftRevision ?? null, returnSection: input?.returnSection || 'lightingareas' };
+      const data = { label: input?.label || '', effect, reason: input?.reason || (effect === 'include' ? 'public_path' : 'mountain'), note: input?.note || '', shape: input?.shape || 'circle', lat: input?.lat ?? '', lng: input?.lng ?? '', radius: input?.radius ?? 25, vertices: input?.vertices || [], disabled: false };
+      state.draft = { recordId: uid('lighting-area'), expectedRevision: 0, data, linePoints: [], lineWidth: Core.DEFAULT_LINE_WIDTH, polygonText: verticesText(data.vertices), readonly: !canWrite(), pending: null, draftRevision: saved?.draftRevision ?? null, returnSection: input?.returnSection || 'lightingareas' };
     }
     const draft = state.draft;
     // Render before the first durable write so quota/storage failures never hide the user's input.
@@ -246,7 +254,7 @@
     const advanced = '<div id="laPolygonFields"' + (data.shape !== 'polygon' ? ' hidden' : '') + '><details id="laCoordinateDetails" class="la-coordinates"><summary>좌표 직접 입력 · 고급 설정</summary><label class="f" for="laVertices">경계점 (한 줄에 위도, 경도)</label><textarea class="f-in" id="laVertices" rows="5" spellcheck="false" placeholder="35.145000, 126.928000&#10;35.145100, 126.928000&#10;35.145100, 126.928200">' + E(draft.polygonText ?? verticesText(data.vertices)) + '</textarea><div class="la-tools"><button type="button" class="btn ghost sm" data-la="undo-point">마지막 점 취소</button><button type="button" class="btn ghost sm" data-la="clear-points">경계점 비우기</button></div></details></div>';
     const line = data.shape === 'line';
     const lineFields = '<div id="laLineFields"' + (line ? '' : ' hidden') + '>' +
-      '<label class="f" for="laLineWidth">전체 폭 (m)</label><input class="f-in" id="laLineWidth" type="number" min="' + Core.MIN_LINE_WIDTH + '" max="' + Core.MAX_LINE_WIDTH + '" step="any" value="' + E(draft.lineWidth ?? Core.DEFAULT_LINE_WIDTH) + '"' + (line ? '' : ' disabled') + '>' +
+      '<p class="muted">도로 중심을 따라 2~16점을 찍으세요. 저장 후에도 선과 전체 폭을 수정할 수 있어요.</p><label class="f" for="laLineWidth">전체 폭 (m)</label><input class="f-in" id="laLineWidth" type="number" min="' + Core.MIN_LINE_WIDTH + '" max="' + Core.MAX_LINE_WIDTH + '" step="any" value="' + E(draft.lineWidth ?? Core.DEFAULT_LINE_WIDTH) + '"' + (line ? '' : ' disabled') + '>' +
       '<div class="la-tools"><button type="button" class="btn ghost sm" id="laUndoLine" data-la="undo-line-point">마지막 점 취소</button><button type="button" class="btn ghost sm" data-la="fit-line">전체 범위 보기</button></div></div>';
     api.navigate(heading(data.effect === 'include' ? '보행로 예외 포함' : '검토 제외 구역') + '<div class="split"><button type="button" class="btn ghost sm" data-la="back">' + (draft.returnSection === 'light' ? '밝기 검토로' : '구역 목록으로') + '</button></div><form id="laForm" class="panel" data-record-id="' + E(draft.recordId) + '" data-editor-sequence="' + editorSequence + '"><fieldset' + (locked ? ' disabled' : '') + ' style="border:0;padding:0;min-width:0"><label class="f" for="laLabel">구역 이름</label><input class="f-in" id="laLabel" value="' + E(data.label) + '" maxlength="100" placeholder="예: 보행로 밖 산림" required><div class="grid2"><div><label class="f" for="laEffect">적용 방법</label><select class="f-in" id="laEffect">' + option(EFFECTS, data.effect) + '</select></div><div><label class="f" for="laReason">사유</label><select class="f-in" id="laReason">' + option(data.effect === 'include' ? { public_path: REASONS.public_path, other: REASONS.other } : Object.fromEntries(Object.entries(REASONS).filter(([k]) => k !== 'public_path')), data.reason) + '</select></div></div><label class="f" for="laShape">범위 지정 방식</label><select class="f-in" id="laShape">' + option({ circle: '중심과 반경', polygon: '경계선을 직접 지정', line: '도로 따라 선 그리기' }, data.shape) + '</select>' + polygonTools + '<div id="laMap" class="gmap la-map" aria-label="검토 구역 범위 지도"></div><p id="laMapHint" class="muted">' + (locked ? '지도로 저장한 범위를 확인하세요.' : '지도에서 실제 제외 범위와 보행로를 확인해 주세요.') + '</p>' + polygonActions + lineFields + '<p id="laGeometryHint" class="muted" role="status"></p>' + coordinates + advanced + '<label class="f" for="laNote">제외·예외 판단 근거</label><textarea class="f-in" id="laNote" rows="3" maxlength="1000" placeholder="예: 통행로 없는 산림 내부만 제외. 산책로는 별도 예외 구역으로 포함.">' + E(data.note) + '</textarea></fieldset><p class="notice">제외와 예외가 겹치면 보행로 예외가 우선해요. 이 설정은 시설이나 현장 기록을 삭제하지 않아요.</p>' +
       (old ? '<p class="muted">등록 ' + E(time(old.createdAt)) + ' · ' + E(api.state().names?.[old.createdBy] || old.createdBy) + '<br>수정 ' + E(time(old.updatedAt)) + ' · ' + E(api.state().names?.[old.updatedBy] || old.updatedBy) + ' · 버전 ' + E(old.revision) + (old.disabled ? ' · 현재 적용 해제' : '') + '</p>' : '') +
@@ -427,7 +435,7 @@
   async function save(toggle = false) {
     const draft = readForm(); if (!draft || draft.readonly || draft.pending || draft.conflict || !canWrite()) return;
     const data = normalizedDraft(draft); if (toggle) data.disabled = !data.disabled;
-    const job = { id: uid('lighting-area-op'), recordId: draft.recordId, actor: actor(), at: Date.now(), expectedRevision: draft.expectedRevision, data };
+    const job = { id: uid(draft.data.shape === 'line' ? Core.LINE_OPERATION : 'lighting-area-op'), recordId: draft.recordId, actor: actor(), at: Date.now(), expectedRevision: draft.expectedRevision, data };
     const form = Q('#laForm'), sequence = editorSequence, scope = generation;
     saveViews.set(job.id, { draft, form, sequence, scope });
     // Keep the drawing mode in the local draft while the job uses the normalized boundary.
@@ -453,12 +461,13 @@
     const snap = await api.database().doc('lightingAreas/' + row.id).get(api.firebase() ? { source: 'server' } : undefined);
     const old = snap?.exists !== false && snap?.data ? snap.data() : null;
     if (old && !overwrite || !old && row.disabled) return { skipped: true };
-    const job = { id: uid('lighting-area-restore'), recordId: row.id, actor: actor(), at: Date.now(), expectedRevision: old?.revision || 0, data: Core.normalize(row) };
+    const job = { id: uid(Core.editableLine(row) ? Core.LINE_OPERATION : 'lighting-area-restore'), recordId: row.id, actor: actor(), at: Date.now(), expectedRevision: old?.revision || 0, data: Core.normalize(row) };
     await Commands.execute(job, { db: api.database(), fb: api.firebase(), user: actor(), admin: api.can('admin') });
     return { skipped: false };
   }
   async function handle(button) {
     const action = button.dataset.la;
+    if (action === 'new-line') return openEditor({ effect: 'exclude', shape: 'line', reason: 'non_walkway' });
     if (action === 'new' || action === 'new-include') return openEditor({ effect: action === 'new-include' ? 'include' : 'exclude' });
     if (action === 'edit') return openEditor(null, button.dataset.id);
     if (action === 'resume') return openEditor(null, button.dataset.id, true);

@@ -10,6 +10,18 @@
   const READING_UNITS = { insulationResistance: 'MΩ', leakageCurrent: 'mA' };
   const clean = (value, max) => String(value == null ? '' : value).trim().slice(0, max);
   function fail(message) { throw Object.assign(new Error(message), { code: 'invalid-argument' }); }
+  // A blank will be recorded as uninspected only after the worker confirms it.
+  // Use the same minimum result in the form and the immutable inspection.
+  function assess(checks, codes, choice) {
+    const blank = codes.filter(key => !checks[key]);
+    const skipped = codes.filter(key => checks[key] === 'uninspected');
+    const bad = codes.filter(key => checks[key] === 'bad');
+    const severe = bad.some(key => ['lamp', 'leak', 'pole'].includes(key));
+    const inspectionComplete = !blank.length && !skipped.length && codes.some(key => ['ok', 'bad'].includes(checks[key]));
+    const minimum = severe ? '고장' : bad.length || !inspectionComplete ? '점검필요' : '정상';
+    const result = choice === '고장' || (choice === '점검필요' && !severe) ? choice : minimum;
+    return { blank, skipped, bad, inspectionComplete, minimum, result };
+  }
   function prepare(source, codes, actor, at) {
     const checks = {}, checkReasons = {}, memo = clean(source.memo, 1000);
     for (const key of codes) {
@@ -22,12 +34,8 @@
         checkReasons[key] = reason;
       }
     }
-    const inspectionComplete = codes.every(key => checks[key] !== 'uninspected') && codes.some(key => ['ok', 'bad'].includes(checks[key]));
-    const bad = codes.filter(key => checks[key] === 'bad');
-    let result = source.result;
-    if (!['정상', '점검필요', '고장'].includes(result)) fail('점검 결과를 선택해 주세요.');
-    if (bad.some(key => ['lamp', 'leak', 'pole'].includes(key))) result = '고장';
-    else if ((bad.length || !inspectionComplete) && result === '정상') result = '점검필요';
+    if (!['정상', '점검필요', '고장'].includes(source.result)) fail('점검 결과를 선택해 주세요.');
+    const { inspectionComplete, result } = assess(checks, codes, source.result);
     const readings = source.readings || [];
     if (!Array.isArray(readings) || readings.length > 10) fail('전기 측정값은 최대 10개까지 기록할 수 있어요.');
     const values = readings.map(row => {
@@ -53,5 +61,5 @@
     if (!['고장', '점검필요'].includes(record.result) || (severity[current.status] || 0) > severity[record.result] || record.date < Math.max(Number(current.statusAt || current.lastInspected) || 0, Number(current.updatedAt) || 0)) return {};
     return data.latestPatch(current, { status: record.result, statusAt: record.date, updatedAt: record.date });
   }
-  return { VALUES, READING_UNITS, prepare, isComplete, proof, measurementProof, lightPatch };
+  return { VALUES, READING_UNITS, assess, prepare, isComplete, proof, measurementProof, lightPatch };
 });

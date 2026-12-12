@@ -194,8 +194,22 @@
       const missing = api.checks().filter(([key]) => !source.checks[key]);
       if (missing.length && !await ask('점검표 ' + missing.length + '개 항목이 비어 있어요. 미실시로 남기며 정식 점검일은 갱신하지 않아요. 메모에 미실시 사유를 적어 주세요.', { ok: '미실시로 기록하고 저장', cancel: '돌아가기' })) return;
       if (!formCurrent()) return;
+      if (!(source.memo || '').trim()) {
+        const reason = api.checks().find(([key]) => ['uninspected', 'na'].includes(source.checks[key]) && !source.checkReasons?.[key]?.trim());
+        if (reason || missing.length) {
+          const input = reason ? Q('[data-inspection-reason="' + reason[0] + '"]') : Q('#iMemo');
+          const message = reason ? reason[1] + ' 사유를 여기에 적거나 공통 메모를 입력해 주세요.' : '빈 항목을 미실시로 남길 사유를 메모에 적어 주세요.';
+          if (input && api.inspectionError) api.inspectionError(input, message);
+          else api.toast(message);
+          return;
+        }
+      }
+      for (const id of ['iInsulation', 'iLeakage']) {
+        const input = Q('#' + id);
+        if (input?.validity && !input.validity.valid) return api.inspectionError(input, '0 이상 10억 이하의 측정값을 입력해 주세요.');
+      }
       for (const [key] of missing) source.checks[key] = 'uninspected';
-      if (!source.result) api.suggestResult();
+      if (missing.length || !source.result) api.suggestResult();
       if (!source.result) return api.toast('점검 결과를 선택해 주세요.');
       try { job = api.newInspectionJob(light, source); source.__saveJob = job; } catch (error) { warn(error); return; }
     }
@@ -210,7 +224,7 @@
       else if (['failed', 'conflict'].includes(result.state)) api.toast(result.error + ' 저장 대기함에서 확인해 주세요.');
       else api.toast(root.DGOffline.durable ? '점검을 기기에 보관했어요. 저장 대기함에서 전송 상태를 확인할 수 있어요.' : '전송을 기다리고 있어요. 완료 전에는 이 창을 닫지 마세요.');
     } catch (error) { if (ownsOwner(owner)) warn(error); }
-    finally { busy.delete(light.id); const current = Q('#saveInsp'); if (ownsOwner(owner) && api.activeDraft() === source && current) { current.disabled = false; current.textContent = '점검 결과 저장'; } }
+    finally { busy.delete(light.id); const current = Q('#saveInsp'); if (ownsOwner(owner) && api.activeDraft() === source && current) { current.disabled = false; current.textContent = '점검 결과 저장'; api.refreshPendingStatus?.(); } }
   }
   async function savePatrol() {
     const owner = captureOwner(), permitted = () => ownsOwner(owner) && canInspect();

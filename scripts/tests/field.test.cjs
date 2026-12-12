@@ -294,8 +294,8 @@ test('a stale AR camera request cannot replace the camera of a newer AR session'
 test('closing AR while compass permission is pending prevents later sensor listeners and GPS', async () => {
   const permission = deferred();
   let asked = false;
-  const stream = mediaStream();
-  const { context, counts } = arContext(async () => stream);
+  let cameraRequests = 0;
+  const { context, counts, video } = arContext(async () => { cameraRequests++; return mediaStream(); });
   const orientation = { requestPermission() { asked = true; return permission.promise; } };
   context.DeviceOrientationEvent = orientation;
   context.window.DeviceOrientationEvent = orientation;
@@ -303,7 +303,9 @@ test('closing AR while compass permission is pending prevents later sensor liste
   for (let i = 0; i < 8 && !asked; i++) await Promise.resolve();
   assert.equal(asked, true);
   context.arStop(); permission.resolve('granted'); await pending;
-  assert.ok(stream.stopped > 0);
+  assert.equal(cameraRequests, 0, 'closing before orientation permission resolves must not request a camera');
+  assert.equal(context.ar.stream, null);
+  assert.equal(video.srcObject, null);
   assert.equal(counts.orientationListeners, 0);
   assert.equal(counts.watches, 0);
 });

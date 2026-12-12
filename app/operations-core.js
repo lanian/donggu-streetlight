@@ -16,7 +16,7 @@
   const text = (value, max) => String(value == null ? '' : value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max);
   const list = (values, max) => [...new Set((Array.isArray(values) ? values : []).filter(x => typeof x === 'string' && x && x.length <= 180))].slice(0, max);
   const clone = value => JSON.parse(JSON.stringify(value));
-  function fail(message, code) { const error = new Error(message); error.code = code || 'invalid-argument'; throw error; }
+  function fail(message, code, field) { const error = new Error(message); error.code = code || 'invalid-argument'; if (field) error.field = field; throw error; }
   function finite(value, min, max, label) { const n = Number(value); if (!Number.isFinite(n) || n < min || n > max) fail(label + ' 값이 올바르지 않아요.'); return n; }
   function parts(input) {
     if (!Array.isArray(input) || input.length > 30) fail('사용 자재는 최대 30종까지 기록할 수 있어요.');
@@ -85,11 +85,11 @@
     if (target === 'assigned' && !next.assignedTo) fail('담당자를 선택해 주세요.');
     if (target === 'completed') {
       next.afterPhotos = list(input.afterPhotos || next.afterPhotos, 6);
-      if (!next.afterPhotos.length) fail('조치 후 사진을 한 장 이상 첨부해 주세요.');
+      if (!next.afterPhotos.length) fail('조치 후 사진을 한 장 이상 첨부해 주세요.', 'invalid-argument', 'afterPhotos');
       next.completionNote = text(input.completionNote, 2000);
-      if (!next.completionNote) fail('조치 내용을 기록해 주세요.');
+      if (!next.completionNote) fail('조치 내용을 기록해 주세요.', 'invalid-argument', 'completionNote');
       if (order.workflowVersion === 2 || input.diagnosis !== undefined || input.repairAction !== undefined) {
-        if (!Object.hasOwn(DIAGNOSES, input.diagnosis) || !Object.hasOwn(REPAIR_ACTIONS, input.repairAction)) fail('고장 원인과 조치 유형을 선택해 주세요.');
+        if (!Object.hasOwn(DIAGNOSES, input.diagnosis) || !Object.hasOwn(REPAIR_ACTIONS, input.repairAction)) fail('고장 원인과 조치 유형을 선택해 주세요.', 'invalid-argument', !Object.hasOwn(DIAGNOSES, input.diagnosis) ? 'diagnosis' : 'repairAction');
         next.diagnosis = input.diagnosis; next.repairAction = input.repairAction;
       }
       next.parts = parts(input.parts || next.parts || []); next.costTotal = costTotal(next.parts);
@@ -125,12 +125,17 @@
     next.revision = order.revision + 1; next.updatedAt = now; next.updatedBy = actor;
     return next;
   }
+  function needsAcknowledgement(order) {
+    const tracked = order.workflowVersion === 2 || Object.hasOwn(order, 'acknowledgedAt');
+    return !!order.assignedTo && tracked && ['assigned', 'in_progress'].includes(order.status)
+      && (!order.acknowledgedAt || order.acknowledgedBy !== order.assignedTo);
+  }
   function attentionItems(orders, actor, admin, now = Date.now()) {
     // Work handed in for review is the administrator's to act on. A work with no acknowledgedAt field at all
     // was assigned before acknowledgement existed; reassignment records acknowledgedAt: 0 and flags it again.
     return (orders || []).filter(order => !['verified', 'cancelled'].includes(order.status) && (admin || order.assignedTo === actor && order.status !== 'completed')).map(order => {
-      const reasons = [], tracksAcknowledgement = order.workflowVersion === 2 || Object.hasOwn(order, 'acknowledgedAt');
-      if (order.assignedTo && tracksAcknowledgement && ['assigned', 'in_progress'].includes(order.status) && (!order.acknowledgedAt || order.acknowledgedBy !== order.assignedTo)) reasons.push('배정 미확인');
+      const reasons = [];
+      if (needsAcknowledgement(order)) reasons.push('배정 미확인');
       if (order.priority === '긴급') reasons.push('긴급');
       if (order.dueAt && order.dueAt < now) reasons.push('기한 초과'); else if (order.dueAt && order.dueAt <= now + 86400000) reasons.push('기한 임박');
       if (order.hold?.nextAt <= now) reasons.push('보류 확인일 도래');
@@ -161,6 +166,7 @@
     return orders.filter(w => {
       const open = !['verified', 'cancelled'].includes(w.status), status = filters.status || 'open';
       return (status === 'all' || status === 'open' ? status === 'all' || open : w.status === status)
+        && (!filters.unacknowledged || needsAcknowledgement(w))
         && (!filters.mine || w.assignedTo === user) && (!filters.urgent || w.priority === '긴급')
         && (filters.deadline !== 'today' || !!w.dueAt && kstDateKey(w.dueAt) === day)
         && (filters.deadline !== 'overdue' || !!w.dueAt && w.dueAt < now)
@@ -335,6 +341,12 @@
     for (const row of base) if (!seen.has(row.id)) missing.push({ ...row, overrideBefore: clone(overrides && overrides[row.id] || {}) });
     return { added, changed, missing, unchanged: incoming.length - added.length - changed.length, incomingCount: incoming.length };
   }
+  // Records from before the checklist change have no completion flag.
+  function inspectionMetrics(visits) {
+    const complete = visits.filter(i => i.inspectionComplete !== false);
+    return { inspectionCount: visits.length, incompleteCount: visits.length - complete.length,
+      uniqueInspected: new Set(complete.map(i => i.lightId).filter(Boolean)).size };
+  }
   function analytics(inspections, orders, reports, lights, from, to, events, topology = {}) {
     const inRange = t => typeof t === 'number' && t >= from && t <= to;
     const visits = inspections.filter(i => inRange(i.date)), opened = orders.filter(w => inRange(w.createdAt));
@@ -355,7 +367,7 @@
       const switchType = l && l.sw || '점멸기 종류 미지정'; switchTypes.set(switchType, (switchTypes.get(switchType) || 0) + 1);
     }
     const now = Date.now(), durations = verified.filter(w => w.verifiedAt >= w.createdAt).map(w => (w.verifiedAt - w.createdAt) / 86400000);
-    return { inspectionCount: visits.length, uniqueInspected: new Set(visits.map(i => i.lightId)).size,
+    return { ...inspectionMetrics(visits),
       opened: opened.length, verified: verified.length, unresolved: unresolved.length,
       overdue: unresolved.filter(w => w.dueAt && w.dueAt < now).length,
       cost: verified.reduce((sum, w) => sum + w.cost, 0),
@@ -391,5 +403,5 @@
     for (const row of rows) { row.available = Math.round((row.quantity - row.planned) * 1000) / 1000; row.shortage = Math.max(0, -row.available); row.workIds = [...new Set(row.workIds)]; }
     return { rows, unlinked };
   }
-  return { STATES, PRIORITIES, TYPES, DIAGNOSES, REPAIR_ACTIONS, HOLD_REASONS, FIELDS, text, list, parts, measurements, costTotal, createOrder, actions, updateOrder, transition, workProcess, attentionItems, inspectionState, kstDateKey, workQuery, filterOrders, distance, planLegs, moveOpenStop, PLAN_MAX, registryQuality, planVisits, reconcilePlan, normalizeRegistry, registryDiff, analytics, inventoryChange, inventoryForecast };
+  return { STATES, PRIORITIES, TYPES, DIAGNOSES, REPAIR_ACTIONS, HOLD_REASONS, FIELDS, text, list, parts, measurements, costTotal, createOrder, actions, updateOrder, transition, workProcess, attentionItems, inspectionState, kstDateKey, workQuery, filterOrders, distance, planLegs, moveOpenStop, PLAN_MAX, registryQuality, planVisits, reconcilePlan, normalizeRegistry, registryDiff, inspectionMetrics, analytics, inventoryChange, inventoryForecast };
 });

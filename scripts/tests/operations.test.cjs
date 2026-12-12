@@ -9,6 +9,23 @@ const { webcrypto } = require('node:crypto');
 const root = process.env.DG_OPERATIONS_ROOT || path.resolve(__dirname, '../..');
 const C = require(path.join(root, 'app/operations-core.js'));
 const W = require(path.join(root, 'app/work-commands.js'));
+
+test('inspection dashboard separates activity, incomplete visits and distinct completed facilities', () => {
+  const visits = [
+    { lightId: 'A', date: 10, inspectionComplete: false, result: '고장' },
+    { lightId: 'A', date: 11, inspectionComplete: false, result: '고장' },
+    { lightId: 'B', date: 12, inspectionComplete: true },
+    { lightId: 'B', date: 13, inspectionComplete: true },
+    { lightId: 'C', date: 14 }, // older records have no completion flag
+    { lightId: 'outside', date: 15, inspectionComplete: true }
+  ];
+  const report = C.analytics(visits, [], [], [], 10, 14);
+  assert.equal(report.inspectionCount, 5);
+  assert.equal(report.uniqueInspected, 2);
+  assert.equal(report.incompleteCount, 2);
+  assert.deepEqual(report.repeated, [['A', 2]], 'any recorded fault remains evidence for maintenance');
+  assert.equal(C.analytics(visits, [], [], [], 10, 11).uniqueInspected, 0);
+});
 const R = require(path.join(root, 'app/registry-commands.js'));
 const source = file => fs.readFileSync(path.join(root, file), 'utf8');
 const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));

@@ -137,7 +137,12 @@
       const orders = await api.readAll('workOrders', { ...options(), where: [['lightId', '==', id]] });
       if (!element.isConnected) return;
       const open = orders.filter(active);
-      element.innerHTML = '<b>진행 중인 보수 작업 ' + open.length + '건</b>' + (open.length ? open.map(work => '<p>' + E(work.title) + ' · ' + E(C.STATES[work.status]) + ' · 담당 ' + E(label(work.assignedTo)) + '<button class="btn ghost sm" data-dg="open-work" data-id="' + E(work.id) + '">작업 열기</button></p>').join('') : '<p class="muted">현재 조회한 자료에 진행 중인 작업이 없어요.</p>') + '<button class="btn ghost sm" data-fw="facility" data-id="' + E(id) + '">신고·점검·보수·검수 통합 이력</button>';
+      if (!open.length) {
+        element.classList.add('empty-work-summary');
+        element.innerHTML = '<span>조회된 진행 작업 0건</span><button class="btn ghost sm" data-fw="facility" data-id="' + E(id) + '">통합 이력</button>';
+        return;
+      }
+      element.innerHTML = '<b>진행 중인 보수 작업 ' + open.length + '건</b>' + open.map(work => '<p>' + E(work.title) + ' · ' + E(C.STATES[work.status]) + ' · 담당 ' + E(label(work.assignedTo)) + '<button class="btn ghost sm" data-dg="open-work" data-id="' + E(work.id) + '">작업 열기</button></p>').join('') + '<button class="btn ghost sm" data-fw="facility" data-id="' + E(id) + '">신고·점검·보수·검수 통합 이력</button>';
     } catch (error) { if (element.isConnected) element.textContent = '진행 작업을 확인하지 못했어요. 통합 이력에서 다시 조회해 주세요.'; }
   }
   async function facilitySection(id, options = {}) {

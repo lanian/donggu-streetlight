@@ -151,6 +151,12 @@
   }
   function currentLight(id) { if (!api) return null; const current = reset(); return root.navigator?.onLine === false && owned(current) && state.packet?.records?.lights?.[id] ? clone(state.packet.records.lights[id]) : null; }
   // The work screen's weak-signal fallback: this account's prepared works, or null until the packet is read.
+  function summary() {
+    if (!api) return null;
+    const current = reset(), packet = state.packet;
+    if (!state.loaded || !owned(current) || !packet) return null;
+    return { preparedAt: packet.preparedAt, count: packet.scope.workIds.length };
+  }
   function preparedWorks() {
     if (!api) return null; const current = reset();
     if (!state.loaded) { if (!loadPromise && current.offline.ready) ready().then(() => notify(current)).catch(() => {}); return null; }
@@ -192,5 +198,5 @@
       Promise.resolve().then(() => ({ load: loadWorks, prepare: () => prepare(), cancel, discard })[button.dataset.fk]?.()).catch(error => api.toast(error.message));
     });
   }
-  root.DGFieldKit = { attach, view, open, ready, loadWorks, prepare, record, getPhoto, facility, forLight, currentLight, preparedWorks, cancel, state, MAX_WORKS, MAX_PHOTOS, MAX_BYTES };
+  root.DGFieldKit = { attach, view, open, ready, loadWorks, prepare, record, getPhoto, facility, forLight, currentLight, summary, preparedWorks, cancel, state, MAX_WORKS, MAX_PHOTOS, MAX_BYTES };
 })(globalThis);

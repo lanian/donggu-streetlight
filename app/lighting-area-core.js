@@ -11,6 +11,7 @@
   const EFFECTS = Object.freeze({ exclude: '검토 제외', include: '예외 포함' });
   const MAX_VERTICES = 32, MAX_RADIUS = 1000, MAX_EXTENT = 5000;
   const DEFAULT_LINE_WIDTH = 20, MIN_LINE_WIDTH = 2, MAX_LINE_WIDTH = 100, MAX_LINE_POINTS = MAX_VERTICES / 2;
+  const LINE_OPERATION = 'lighting-area-line-v1';
   const internals = new WeakMap();
   const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const fail = (message, code = 'invalid-argument') => { throw Object.assign(new Error(message), { code }); };
@@ -76,6 +77,29 @@
     const vertices = left.concat(right.reverse()).map(({ x, y }) => ({ lat: anchor.lat + y / LATITUDE_SCALE, lng: anchor.lng + x / scaleX }));
     if (vertices.some(p => Math.abs(p.lng) > 180)) fail('날짜 변경선을 넘는 구역은 나누어 등록해 주세요.');
     return vertices;
+  }
+  // A line edit still writes a standard polygon and its immutable receipt. Only
+  // revisions explicitly made by the line tool can be decoded. Each pair of
+  // opposite corners has the original centre as midpoint, and the flat first
+  // cap has the full width (an interior miter can be wider). Never infer a
+  // centreline from an unmarked polygon, even if it happens to be a rectangle.
+  function editableLine(record) {
+    if (record?.shape !== 'polygon' || !record.operationId?.startsWith?.(LINE_OPERATION + '-')) return null;
+    const v = record.vertices;
+    if (!Array.isArray(v) || v.length < 4 || v.length > MAX_VERTICES || v.length % 2) return null;
+    if (!v.every(p => Number.isFinite(p?.lat) && Number.isFinite(p?.lng))) return null;
+    const points = v.slice(0, v.length / 2).map((left, i) => {
+      const right = v[v.length - 1 - i];
+      // Map taps are saved to six decimals.
+      return { lat: +((left.lat + right.lat) / 2).toFixed(6), lng: +((left.lng + right.lng) / 2).toFixed(6) };
+    });
+    const project = projector(points[0]), cap = minus(project(v[0]), project(v[v.length - 1]));
+    const width = +Math.hypot(cap.x, cap.y).toFixed(7);
+    try {
+      const rebuilt = lineVertices(points, width);
+      if (!rebuilt.every((p, i) => Math.abs(p.lat - v[i].lat) <= 1e-11 && Math.abs(p.lng - v[i].lng) <= 1e-11)) return null;
+      return { points, width };
+    } catch { return null; }
   }
   function onSegment(p, a, b) {
     const d = minus(b, a), q = minus(p, a), length = Math.hypot(d.x, d.y);
@@ -232,5 +256,5 @@
     }
     return out;
   }
-  return Object.freeze({ normalize, compile, decision, splitSegment, lineVertices, reasons: REASONS, effects: EFFECTS, MAX_VERTICES, MAX_RADIUS, MAX_EXTENT, DEFAULT_LINE_WIDTH, MIN_LINE_WIDTH, MAX_LINE_WIDTH, MAX_LINE_POINTS, fail, id });
+  return Object.freeze({ normalize, compile, decision, splitSegment, lineVertices, editableLine, LINE_OPERATION, reasons: REASONS, effects: EFFECTS, MAX_VERTICES, MAX_RADIUS, MAX_EXTENT, DEFAULT_LINE_WIDTH, MIN_LINE_WIDTH, MAX_LINE_WIDTH, MAX_LINE_POINTS, fail, id });
 });

@@ -266,6 +266,24 @@ async function poll(page, predicate, argument, label) {
     assert.equal(await isInLineArea({ ...center, lat: center.lat + 24 / 111320 }), false);
     record('a resumed line draft saves its exact preview as a normal review polygon');
 
+    await page.reload(); await ready(); await section();
+    await page.locator('[data-la="edit"][data-id="' + lineId + '"]').click();
+    await page.locator('#laMap.leaflet-container').waitFor();
+    assert.equal(await lineShape.inputValue(), 'line');
+    assert.deepEqual(await linePoints(), route);
+    assert.equal(await lineWidth.inputValue(), '32');
+    await lineWidth.fill('20');
+    await save(lineId, 2);
+    const narrower = await page.evaluate(id => DGLightingAreas.state.records.find(r => r.id === id), lineId);
+    assert.deepEqual(narrower.vertices, originalArea, 'changing just the width retains every centre point');
+    assert.equal(await isInLineArea({ ...center, lat: center.lat + 12 / 111320 }), false);
+    await section();
+    await page.locator('[data-la="new-line"]').click();
+    assert.equal(await lineShape.inputValue(), 'line');
+    assert.equal(await lineWidth.inputValue(), '20');
+    assert.deepEqual(await linePoints(), []);
+    record('saved road area preserves the centre line across reload and supports a width-only revision');
+
     assert.deepEqual(errors, []); console.log(JSON.stringify({ results, browserErrors: errors }, null, 2)); await context.close();
   } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

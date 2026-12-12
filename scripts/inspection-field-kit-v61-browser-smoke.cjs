@@ -27,7 +27,9 @@ async function poll(page, fn, arg) { const end = Date.now() + 30000; while (!awa
     await page.locator('#allOk').click(); await page.locator('[data-ck="leak"][data-v="uninspected"]').click();
     await page.locator('[data-inspection-reason="leak"]').fill('장비 미지참으로 측정 못함');
     await page.locator('#iInsulation').fill('0.7'); await page.locator('#iMemo').fill('일부 확인만 진행');
-    await page.locator('[data-res="정상"]').click();
+    assert.equal(await page.locator('[data-res="정상"]').isDisabled(), true, 'partial checks cannot be marked normal');
+    await page.locator('[data-res="정상"]').evaluate(button => button.click());
+    assert.equal(await page.locator('[data-res="점검필요"]').getAttribute('aria-pressed'), 'true');
     await poll(page, async id => !!(await DGOffline.get('draft', id))?.readings?.some(row => row.value === 0.7), id);
     await page.reload(); await poll(page, () => S.live && DGOffline.ready && DGIntegration.initialized); await page.evaluate(id => openLight(id), id);
     assert.equal(await page.locator('#iInsulation').inputValue(), '0.7'); assert.equal(await page.locator('[data-inspection-reason="leak"]').inputValue(), '장비 미지참으로 측정 못함');
@@ -66,6 +68,12 @@ async function poll(page, fn, arg) { const end = Date.now() + 30000; while (!awa
     assert.match(await page.locator('#asecBody').innerText(), /준비 완료/); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     results.push('explicit departure package contains selected work, facilities, recent inspections and originals while omitting reporter contact');
     await page.reload(); await poll(page, () => S.live && DGOffline.ready && DGIntegration.initialized && DGFieldKit.state.packet?.complete === true);
+    await page.evaluate(() => { S.tab = 'inspect'; render(); });
+    const departure = page.locator('#fieldDeparture');
+    assert.equal(await departure.isVisible(), true);
+    assert.match(await departure.innerText(), /출동 자료\s+.+작업 1건/);
+    assert.match(await departure.innerText(), /배경지도.*연결 필요/);
+    assert.ok((await departure.innerText()).includes(await page.evaluate(() => fmtDT(DGFieldKit.state.packet.preparedAt))));
     await context.setOffline(true);
     await page.evaluate(() => { S.reports = []; S.insp = []; const list = listAllRecords; listAllRecords = async (collection, ...args) => { if (['inspections', 'reports', 'assetLinks', 'circuits', 'cabinets'].includes(collection)) throw Object.assign(new Error('offline'), { code: 'unavailable' }); return list(collection, ...args); }; const original = db.doc.bind(db); db.doc = path => { const ref = original(path); if (/^(workOrders|photos)\//.test(path)) ref.get = async () => { throw Object.assign(new Error('offline'), { code: 'unavailable' }); }; return ref; }; });
     await page.evaluate(id => openLight(id), id);
