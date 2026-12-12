@@ -278,7 +278,7 @@ function residentPanel(){
     <a class="btn ghost block linkbtn-block" href="${esc(REPORT_URL)}">가로등 고장 신고하기</a>${status?`<a class="btn ghost block linkbtn-block" href="${esc(REPORT_URL)}?status=1">내 신고 처리 상태 보기</a>`:""}
     <p class="muted" style="font-size:12px;margin:8px 0 0">${official?"이 앱에서는 신고를 접수하지 않아요. 사진·연락처 입력과 처리상태 확인은 운영서비스에서 진행해 주세요.":"신고 내용과 연락처는 담당 부서만 봐요. 점검 기록은 직원으로 로그인해야 보여요."}</p></div>`;
 }
-function vSignIn(){return `<div class="panel" style="margin-top:12px"><h3>직원 로그인</h3><p class="muted">구청 Google 계정으로 로그인하면 점검·순찰 기록이 공유 저장소에 저장돼요. 역할(관리자·점검자)은 관리자가 지정해요.</p><button class="btn sodium block" id="fbSignIn">Google로 로그인</button></div>${residentPanel()}${DGSecurity.devicePanel()}`}
+function vSignIn(){return `<div class="panel" style="margin-top:12px"><h3>직원 로그인</h3><p class="muted">구청 Google 계정으로 로그인하면 점검·순찰 기록이 공유 저장소에 저장돼요. 역할(관리자·점검자)은 관리자가 지정해요.</p><p class="notice slim">${window.DG_DEVICE_TRUSTED?"전용 기기 · 이 기기에 초안과 전송 대기 기록을 보관해요.":"공유 기기 · 초안과 전송 대기 기록은 이 창에만 있어요. 전송을 확인한 뒤 창을 닫으세요."}</p><button class="btn sodium block" id="fbSignIn">Google로 로그인</button></div>${residentPanel()}${DGSecurity.devicePanel()}`}
 function vConnectionError(){if(S.fbAccessChanged)return `<div class="panel" style="margin-top:12px"><h3>계정이나 접근 권한이 바뀌었어요</h3><p class="muted">현재 계정의 권한으로 작업하려면 앱을 다시 열어 주세요.</p><button class="btn sodium block" id="fbRetry">다시 열기</button></div>`;return `<div class="panel" style="margin-top:12px"><h3>공유 저장소에 연결하지 못했어요</h3><p class="muted">인터넷 연결을 확인한 뒤 다시 열어 주세요. 문제가 계속되면 관리자에게 연결 설정을 확인해 달라고 하세요.</p><button class="btn sodium block" id="fbRetry">다시 연결</button></div>`}
 async function boot(){
   await loadRegistry();
@@ -317,7 +317,35 @@ async function boot(){
   sub(db.collection("roles"),"roles");
   db.collection("lightFields").onSnapshot(onLightFields,()=>setSync(false,"연결 끊김"));
 }
-function setSync(on,txt){const s=$("#sync");s.classList.toggle("on",on);const short={"실시간":"","이 기기에만 저장":"체험","연결 끊김":"오프라인","저장 불가":"저장 불가","연결 중":"연결 중"};const t=txt in short?short[txt]:txt;s.querySelector("span").textContent=t;s.classList.toggle("dot",!t);s.title=txt;s.setAttribute("aria-label",`동기화: ${txt} · 저장 대기함 열기`)}
+function setSync(on,txt){
+  const s=$("#sync");s.classList.toggle("on",on);s.dataset.connection=txt;
+  refreshPendingStatus();
+}
+function refreshPendingStatus(){
+  const jobs=S.me&&S.canWrite&&can("inspect")&&!S.fbSignedOut&&!S.fbError?(window.DGOperations?.state.jobs||[]).filter(j=>j.state!=="synced"):[];
+  const s=$("#sync"),count=jobs.length;
+  if(s){
+    const txt=s.dataset.connection||"연결 중",short={"실시간":"","이 기기에만 저장":"체험","연결 끊김":"오프라인"};
+    const status=jobs.some(j=>j.state==="conflict")?"충돌":jobs.some(j=>j.state==="failed")?"실패":jobs.every(j=>j.state==="sending")?"전송 중":"미전송";
+    const label=count?status+" "+count:(short[txt]??txt);
+    s.querySelector("span").textContent=label;
+    s.classList.toggle("dot",!label);s.classList.toggle("has-pending",!!count);
+    s.classList.toggle("needs-check",!!count&&["실패","충돌"].includes(status));
+    s.title=txt+(count?" · "+count+"건 전송 미완료"+(status==="충돌"||status==="실패"?" · "+status+" 확인 필요":""):"");
+    s.setAttribute("aria-label","동기화: "+s.title+" · 저장 대기함 열기");
+  }
+  const panel=$("#inspectionPending");
+  if(!panel)return;
+  const job=jobs.find(j=>j.kind==="inspection"&&j.id===draft?.__saveJob?.id);
+  panel.hidden=!job;
+  const save=$("#saveInsp");
+  if(save&&!save.disabled)save.textContent=job?"이전 점검 전송 재시도":"점검 결과 저장";
+  if(!job)return;
+  const label={queued:"전송 대기",sending:"전송 확인 중",failed:"전송 실패",conflict:"변경 충돌"}[job.state]||"미전송";
+  const text=(window.DGOffline?.durable?"기기 보관":"이 창에만 보관")+" · "+label+" 1건";
+  const summary=panel.querySelector("span");
+  if(summary.textContent!==text)summary.textContent=text;
+}
 /* PWA: service worker on real hosting (GitHub Pages); the artifact viewer runs in a frame without one */
 const PWA={prompt:null,canInstall:false,iosHint:false,waiting:null,standalone:matchMedia("(display-mode: standalone)").matches||navigator.standalone===true};
 (function(){
@@ -523,8 +551,9 @@ async function updateItems(){
 function updateItemHtml(i,act){return `<div class="upd-item${act?" lose":""}"><b>${esc(i.t)}</b><span class="muted">${esc(i.how)}</span>${i.list&&i.list.length?`<ul>${i.list.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}${act&&i.go?`<button type="button" class="btn sm" data-updgo="${esc(i.go)}">${i.go==="outbox"?"저장 대기함 열기":i.go==="patrol"?"순찰 화면으로":i.go==="close"?"그 화면으로":"점검 화면 열기"}</button>`:""}</div>`}
 /* 앱 버전: sw.js의 VERSION과 같은 이름을 쓴다(scripts/tests/pwa.test.cjs가 확인). 새 버전을 낼 때 둘을 함께 올리고
    RELEASE_NOTES 맨 위에 한 줄을 보탠다 — 버전 정보 화면의 "최근 바뀐 점"이 된다. */
-const APP_VER="v87-field-operation-safety";
+const APP_VER="v88-field-workflows";
 const RELEASE_NOTES=[
+  {v:"v88-field-workflows",d:"2026-12-12",t:"점검 판정·전송 상태 확인, 내 배정 업무 바로가기, 지도·야간 순찰 개선, 도로형 제외 구역 폭 수정"},
   {v:"v87-field-operation-safety",d:"2026-11-23",t:"현장 점검 초안·권한 전환 보호 · GPS 위치 기록·도로망 갱신·보고서 날짜 개선"},
   {v:"v86-lighting-area-lines",d:"2026-11-21",t:"밝기 검토 제외 구역 · 도로 중심선을 따라 점을 찍고 전체 폭으로 범위 지정"},
   {v:"v85-map-cluster-toggle",d:"2026-11-19",t:"지도보기 묶어 보기 켜기·끄기 · 끄면 모든 시설을 실제 위치에 점으로 표시"},
@@ -656,10 +685,13 @@ function render(){
   document.querySelectorAll("nav.tabs button").forEach(b=>{const active=b.dataset.tab===S.tab;b.hidden=!allowed[b.dataset.tab];b.setAttribute("aria-selected",String(active));b.tabIndex=active?0:-1});
   document.querySelector("nav.tabs").hidden=roleWait||Object.values(allowed).filter(Boolean).length<2;
   const rc=$("#roleChip");if(rc)rc.innerHTML=S.me==="local"?`<select id="demoRole" aria-label="체험 역할" title="체험 역할 바꾸기">${Object.entries(ROLE_LABEL).map(([k,v])=>`<option value="${k}" ${myRole()===k?"selected":""}>${v.replace(/\(.*\)/,"")}</option>`).join("")}</select>`:roleWait?"":S.me?`<b title="${rolesReady()?"내 역할":"관리자를 아직 지정하지 않았어요"}">${rolesReady()?ROLE_LABEL[myRole()].replace(/\(.*\)/,""):"권한 설정 전"}</b>`:"";
-  const v=$("#view");
+  const v=$("#view"),focused=document.activeElement,deskOpen=S.tab==="admin"&&!!v.querySelector?.(".deskmenu[open]");
   v.innerHTML=S.fbError?vConnectionError():S.fbSignedOut?vSignIn():roleWait?`<div class="panel" style="margin-top:12px" role="status"><p class="muted" style="margin:0">내 역할을 확인하는 중이에요…</p></div>`:S.tab==="inspect"?vInspect():S.tab==="admin"?vAdmin():S.tab==="report"?vReport():vNoAccess();
+  if(deskOpen)v.querySelector(".deskmenu")?.setAttribute("open","");
+  if(focused&&!focused.isConnected)globalThis.DongguUI?.returnTarget?.(focused)?.focus({preventScroll:true});
   if(S.fbSignedOut||S.fbError)document.querySelector("nav.tabs").hidden=true;
   refreshAdminSection();
+  if(typeof refreshPendingStatus==="function")refreshPendingStatus();
   DongguPWA.render();
 }
 function vNoAccess(){
@@ -669,7 +701,7 @@ function vNoAccess(){
 function tally(clickable){
   const n=s=>S.lights.filter(l=>l.status===s).length;const tot=S.lights.length||1;const open=LSTAT.slice(1).reduce((a,s)=>a+n(s),0);
   return `<div class="status">
-    <div class="bar" aria-hidden="true">${LSTAT.map(s=>{const k=n(s);return k?`<i class="st-${s}" style="flex:${k}"></i>`:""}).join("")}</div>
+    <p class="basis">시설 등록 상태 · 전체 ${S.lights.length.toLocaleString()}개</p><div class="bar" aria-hidden="true">${LSTAT.map(s=>{const k=n(s);return k?`<i class="st-${s}" style="flex:${k}"></i>`:""}).join("")}</div>
     <div class="counts">${LSTAT.slice(1).map(s=>`<button class="st-${s}" ${clickable?`data-stat="${s}" aria-pressed="${S.stat===s||(S.stat==="__open"&&s!=="정상")}"`:"tabindex=-1"}><b>${n(s)}</b><span>${s}</span></button>`).join("")}
       <div class="rest"><b>${n("정상").toLocaleString()}</b> 정상<br><span>전체 ${S.lights.length.toLocaleString()}${open?` · 조치 필요 ${open}`:""}</span></div></div></div>`;
 }
@@ -715,9 +747,8 @@ function vInspect(){
   const due=S.lights.filter(isDue).length;const open=S.lights.filter(l=>l.status&&l.status!=="정상").length;
   return `${tally(true)}${updateBanner()}
   ${!S.canWrite?`<div class="notice slim"><b>보기 전용</b> 점검 결과를 저장하려면 참여자 권한이 필요해요.</div>`:""}
-  ${S.me==="local"?`<div class="notice slim"><b>체험 모드</b> 기록은 이 기기에만 남고 공유되지 않아요.</div>`:""}
-  ${DongguPWA.panelHTML()}
-  ${PWA.canInstall||PWA.iosHint?`<div class="notice slim" id="pwaBar"><b>앱으로 설치</b> ${PWA.canInstall?`홈 화면에 두면 전체 화면으로 더 빠르게 열려요. <button class="btn sm" id="pwaInstall" style="margin-left:auto">설치</button>`:`공유 버튼 → <b>홈 화면에 추가</b>를 누르면 앱처럼 쓸 수 있어요.`}<button class="x" id="pwaDismiss" aria-label="닫기" style="border:0;background:none;font-size:18px;padding:0 4px">×</button></div>`:""}
+  ${S.me==="local"?`<div class="notice slim"><b>체험 모드</b> 이 기기에만 저장돼요.</div>`:""}
+  ${DEV.field?fieldWorkStrip():""}
   ${DEV.field?`<div class="actions">
     <button class="primary" data-scan="inspect">${ICONS.scan}<span>표찰 스캔<small>QR·사진으로 등 찾기</small></span></button>
     <button id="ptBtn">${ICONS.car}<span>야간 순찰<small>차로 돌며 기록</small></span></button>
@@ -730,6 +761,9 @@ function vInspect(){
     <button id="mapBtn" data-mapscope="filtered">${ICONS.map}<span>지도<small>현재 목록</small></span></button>
   </div>
   <p class="muted devnote">야간 순찰·주변 찾기·기울기 측정은 GPS·카메라·나침반이 있는 휴대폰에서 써요. <button type="button" class="linkbtn" data-devmode-open>화면 방식 바꾸기</button></p>`}
+  ${DEV.field?fieldDeparture():""}
+  ${DongguPWA.panelHTML()}
+  ${PWA.canInstall||PWA.iosHint?`<div class="notice slim" id="pwaBar"><b>앱으로 설치</b> ${PWA.canInstall?`홈 화면에 두면 전체 화면으로 더 빠르게 열려요. <button class="btn sm" id="pwaInstall" style="margin-left:auto">설치</button>`:`공유 버튼 → <b>홈 화면에 추가</b>를 누르면 앱처럼 쓸 수 있어요.`}<button class="x" id="pwaDismiss" aria-label="닫기" style="border:0;background:none;font-size:18px;padding:0 4px">×</button></div>`:""}
   ${(()=>{const act=[myDongs().length&&S.mine!==false?["mine","내 담당 동"]:null,S.dong!=="전체"?["dong",dongLabel(S.dong)]:null,S.kind!=="전체"?["kind",S.kind]:null,S.stat?["stat",S.stat==="__open"?"조치 필요":S.stat]:null].filter(Boolean);const kc=kindCounts(S.lights);
   return `<div class="tools"><input id="q" type="search" placeholder="번호·주소·전주번호 검색" value="${esc(S.q)}" aria-label="검색" enterkeyhint="search">
     <button type="button" class="iconbtn" id="nearSort" aria-pressed="${S.near}" title="내 주변 순으로">${ICONS.pin}</button>
@@ -805,7 +839,7 @@ function reportCard(r,admin){
   </div>`;
 }
 const ADMIN_SECTIONS={
-  open:{t:"조치가 필요한 등",d:"고장·수리중·점검필요 순",n:()=>S.lights.filter(l=>l.status!=="정상").length,body:()=>{const open=S.lights.filter(l=>l.status!=="정상").sort((a,b)=>({"고장":0,"수리중":1,"점검필요":2}[a.status]-{"고장":0,"수리중":1,"점검필요":2}[b.status]));return `<div class="list">${open.length?open.slice(0,100).map(lightRow).join("")+(open.length>100?`<div class="muted">외 ${open.length-100}개 · 현장 점검 탭에서 상태로 걸러 보세요</div>`:""):`<div class="empty">모든 가로등이 정상이에요.</div>`}</div>`}},
+  open:{t:"조치가 필요한 등",d:"고장·수리중·점검필요 순",n:()=>S.lights.filter(l=>l.status!=="정상").length,body:()=>{const open=S.lights.filter(l=>l.status!=="정상").sort((a,b)=>({"고장":0,"수리중":1,"점검필요":2}[a.status]-{"고장":0,"수리중":1,"점검필요":2}[b.status]));return `<div class="list">${open.length?open.slice(0,100).map(lightRow).join("")+(open.length>100?`<div class="muted">외 ${open.length-100}개 · 현장 점검 탭에서 상태로 걸러 보세요</div>`:""):`<div class="empty">등록된 고장·수리중·점검필요 상태가 없어요.</div>`}</div>`}},
   map:{t:"위치 분포",d:"동별 분포도와 지도",n:null,body:()=>{const thisMonth=S.insp.filter(i=>{const d=new Date(i.date),n=new Date();return d.getMonth()===n.getMonth()&&d.getFullYear()===n.getFullYear()}).length;const rOpen=S.reports.filter(r=>r.status!=="완료");return `<div class="panel"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px"><h3>위치 분포</h3><span class="muted">전체 ${S.lights.length.toLocaleString()}개 · 최근 이력 중 이번 달 점검 ${thisMonth}건${FEATURES.reports?` · 미처리 신고 ${rOpen.length}건`:""}</span></div>${mapSVG()}<div class="split"><button class="btn sm" data-mapscope="all">지도에서 보기</button><button class="btn ghost sm" data-mapscope="open">조치 필요만 지도에서</button></div></div>`}},
   kind:{t:"종류별 현황",d:"가로등·보안등·공원등·특이등",n:null,body:()=>`<div class="panel"><div class="kindtab"><span class="h">종류</span><span class="h">전체</span><span class="h">점검필요</span><span class="h">고장</span><span class="h">수리중</span>
     ${KINDS.map(k=>{const ls=S.lights.filter(l=>(l.kind||"가로등")===k);if(!ls.length)return"";const n=s=>ls.filter(l=>l.status===s).length;return `<span>${kindBadge(k)}</span><b>${ls.length.toLocaleString()}</b><b class="st-점검필요" style="color:${n("점검필요")?"var(--warn)":"var(--ink-2)"}">${n("점검필요")}</b><b style="color:${n("고장")?"var(--bad)":"var(--ink-2)"}">${n("고장")}</b><b style="color:${n("수리중")?"var(--fix)":"var(--ink-2)"}">${n("수리중")}</b>`}).join("")}</div>
@@ -885,32 +919,103 @@ function adminMenu(keys){
     const pending=k=>k!=="outbox"||!!(ADMIN_SECTIONS.outbox.n?.()||window.DGOperations&&DGOperations.state.drafts&&DGOperations.state.drafts.length);
     const field=[...FIELD_ORDER.filter(k=>have.has(k)&&!DESK_ONLY.has(k)&&pending(k)),...rest.filter(k=>!DESK_ONLY.has(k))];
     const desk=keys.filter(k=>!field.includes(k)); // an empty outbox still sits under PC 업무, never lost
-    return `<h2>현장 업무</h2><div class="menu">${field.map(menuBtn).join("")}</div>${desk.length?`<details class="deskmenu"><summary>PC 업무 <span class="muted">${desk.length}</span><small>보고서·백업·대장 비교·감사 기록 등은 큰 화면에서 쓰기 좋아요</small></summary><div class="menu">${desk.map(menuBtn).join("")}</div></details>`:""}`;
+    const sections=[
+      ["접수·조치",["outbox","works","inbox","officialreports"]],
+      ["점검·출동",["field-kit","due","patrol","preventive","hist"]],
+      ["시설 관리",["reg","np","pend","edit","assets","open","map","dong","kind"]],
+      ["밝기 검토",["light","lightingareas","lightingcontext","lightingtasks"]]
+    ];
+    const assigned=new Set(sections.flatMap(([,ks])=>ks));
+    sections.push(["기타",field.filter(k=>!assigned.has(k))]);
+    const menus=sections.map(([name,ks])=>{
+      const active=ks.filter(k=>field.includes(k));
+      return active.length?`<h3 class="menugroup">${name}</h3><div class="menu">${active.map(menuBtn).join("")}</div>`:"";
+    }).join("");
+    return `<h2>현장 업무</h2>${menus}${desk.length?`<details class="deskmenu"><summary>PC 업무 <span class="muted">${desk.length}</span><small>보고서·백업·대장 비교·감사 기록 등은 큰 화면에서 쓰기 좋아요</small></summary><div class="menu">${desk.map(menuBtn).join("")}</div></details>`:""}`;
   }
   return MENU_GROUPS.map(g=>({t:g.t,ks:g.keys.filter(k=>have.has(k))})).concat(rest.length?[{t:"기타",ks:rest}]:[]).filter(g=>g.ks.length).map(g=>`<h3 class="menugroup">${esc(g.t)}</h3><div class="menu">${g.ks.map(menuBtn).join("")}</div>`).join("");
 }
-/* PC: today's work as one row of counts, each a single click into its screen. Work orders are read once in the
-   background with the default filter (open work), so the counts match what 보수 작업 shows. */
+/* Counts use the same query and deadline boundaries as the work list. A phone needs
+   only one pass over the signed-in worker's open orders, regardless of paging. */
+function readWorkCounts(field){
+  const T=todayStrip,C=window.DGOperationsCore,store=db,actor=S.me,role=myRole(),now=Date.now();
+  if(!ADMIN_SECTIONS.works||!C||!window.DGData||!store||!actor||!S.canWrite||!can("inspect"))return false;
+  const day=C.kstDateKey(now);
+  if(T.store!==store||T.actor!==actor||T.role!==role||T.field!==field||T.day!==day){
+    Object.assign(T,{store,actor,role,field,day,at:0,failed:false,loading:false,request:null,mine:null,urgent:null,overdue:null,today:null,unacknowledged:null});
+  }
+  if(T.loading||T.at&&(T.failed||now-T.at<60000))return true;
+  const request={},current=()=>T.request===request&&db===store&&S.me===actor&&myRole()===role&&S.canWrite&&can("inspect");
+  Object.assign(T,{loading:true,at:now,request});
+  const requireServer=!!FB&&navigator.onLine!==false;
+  async function count(deadline){
+    const filters={status:"open",deadline,mine:field,urgent:false},query=C.workQuery(filters,actor,now);
+    let cursor=null,n=0,urgent=0,overdue=0,unacknowledged=0;
+    do{
+      const page=await DGData.readPage(store,"workOrders",{...query,requireServer,cursor,pageSize:200});
+      if(!current())return;
+      const rows=C.filterOrders(page.rows,filters,{user:actor,now});
+      n+=rows.length;
+      if(field){
+        urgent+=rows.filter(w=>w.priority==="긴급").length;
+        unacknowledged+=C.filterOrders(rows,{...filters,unacknowledged:true},{user:actor,now}).length;
+        overdue+=C.filterOrders(rows,{...filters,deadline:"overdue"},{user:actor,now}).length;
+      }
+      if(!page.hasMore)break;
+      if(!page.nextCursor||page.nextCursor===cursor)throw new Error("작업 목록의 다음 위치를 확인할 수 없어요.");
+      cursor=page.nextCursor;
+    }while(current());
+    return field?{mine:n,urgent,overdue,unacknowledged}:{[deadline]:n};
+  }
+  Promise.all(field?[count("all")]:[count("overdue"),count("today")]).then(parts=>{
+    if(current())Object.assign(T,...parts,{failed:false});
+  }).catch(()=>{if(current())T.failed=true}).finally(()=>{
+    if(T.request!==request)return;
+    T.loading=false;
+    if(!current()){T.at=0;return}
+    // Do not replace the whole home screen: its search and focus may already be in use.
+    const panel=$("#workCounts");
+    if(panel&&DEV.field===field){
+      const focus=panel.contains(document.activeElement)?document.activeElement.dataset.workShortcut:null;
+      panel.outerHTML=field?fieldWorkStrip():todayStrip();
+      if(focus)$("#workCounts [data-work-shortcut='"+focus+"']")?.focus({preventScroll:true});
+    }
+  });
+  return true;
+}
+function countRetry(){
+  return todayStrip.failed&&!todayStrip.loading?'<div class="work-retry" role="status">작업 건수를 불러오지 못했어요. <button type="button" class="btn ghost sm" id="workRetry">작업 건수 다시 읽기</button></div>':"";
+}
+function fieldDeparture(){
+  if(!S.canWrite||!can("inspect")||!window.DGFieldKit)return "";
+  const saved=DGFieldKit.summary?.(),pending=ADMIN_SECTIONS.outbox?.n?.()||0;
+  const label=saved?fmtDT(saved.preparedAt)+" · 작업 "+saved.count+"건":"준비하기";
+  return `<div id="fieldDeparture"><button type="button" data-asec="field-kit">출동 자료 ${label}<small>배경지도는 연결 필요</small></button><button type="button" data-asec="outbox" class="${pending?"due":""}">미전송 ${pending}건<small>저장 대기함</small></button></div>`;
+}
+function fieldWorkStrip(){
+  if(!readWorkCounts(true))return "";
+  const T=todayStrip;
+  const buttons=[["mine","내 작업"],...(S.tab==="admin"?[["unacknowledged","배정 미확인"]]:[]),["urgent","긴급"],["overdue","기한 초과"]].map(([key,label])=>{
+    const n=T[key],value=T.failed?"–":n==null?"…":n.toLocaleString();
+    return `<button type="button" data-work-shortcut="${key}" class="${key!=="mine"&&n&&!T.failed?"due":""}"><span>${label}</span><b>${value}</b></button>`;
+  }).join("");
+  return `<div id="workCounts"><div class="field-work-strip${S.tab==="admin"?" with-ack":""}" role="group" aria-label="내 담당 미완료 작업">${buttons}</div>${countRetry()}</div>`;
+}
 function todayStrip(){
   const now=Date.now(),T=todayStrip;
-  // counts of open work orders due today / overdue, read on their own (all pages) so a filter on 보수 작업 or paging never skews them
-  if(ADMIN_SECTIONS.works&&window.DGOperationsCore&&window.DGData&&db&&(!T.at||now-T.at>60000)&&!T.loading){
-    T.loading=true;T.at=now;const C=DGOperationsCore,req={requireServer:!!FB&&navigator.onLine!==false};
-    const count=async deadline=>{let n=0,cursor=null,more=true;const q=C.workQuery({status:"open",deadline,mine:false,urgent:false},S.me,now);while(more){const page=await DGData.readPage(db,"workOrders",{...req,...q,cursor,pageSize:200});n+=page.rows.filter(w=>C.filterOrders([w],{status:"open",deadline,mine:false,urgent:false},{user:S.me,now}).length).length;cursor=page.nextCursor;more=page.hasMore}return n};
-    Promise.all([count("overdue"),count("today")]).then(([o,t])=>{T.overdue=o;T.today=t;T.failed=false}).catch(()=>{T.failed=true;T.at=0}).finally(()=>{T.loading=false;if(S.tab==="admin"&&!DEV.field)render()});
-  }
+  readWorkCounts(false);
   const shown=n=>T.failed?"!":n;
   const days=window.DGOperations?Number(DGOperations.state.settings.inspectionDays)||90:90;
   const needed=window.DGOperationsCore?S.lights.filter(l=>!l.removed&&DGOperationsCore.inspectionState(l,days,now).key!=="current").length:S.lights.filter(l=>!l.removed&&(!l.lastInspected||isDue(l))).length;
   const items=[
     ...(QRNEW.n?[["inbox","새 QR 신고",QRNEW.n,"warn"]]:[]),
     ["inbox","미처리 신고",S.reports.filter(r=>r.status!=="완료").length],
-    ["works","보수 작업 기한 초과",shown(T.overdue),"bad"],
-    ["works","오늘 기한 작업",shown(T.today)],
+    ["works","보수 작업 기한 초과",shown(T.overdue),"bad",'data-work-shortcut="overdue"'],
+    ["works","오늘 기한 작업",shown(T.today),"",'data-work-shortcut="today"'],
     ["hist","검수 대기 점검",ADMIN_SECTIONS.hist?.n?.()||0,"",'data-irunreviewed'],
-    ["due","점검 필요 시설",needed],
+    ["due","점검 대상 · 미점검·주기 경과·재점검",needed],
     ["outbox","미전송",ADMIN_SECTIONS.outbox?.n?.()||0,"warn"]].filter(([k])=>ADMIN_SECTIONS[k]&&adminKeys().includes(k));
-  return `<h2 style="margin-top:6px">오늘 할 일</h2><div class="todaystrip">${items.map(([k,t,n,tone,attr])=>`<button type="button" data-asec="${k}" ${attr||""} class="${n==="!"?"":n?tone||"":"zero"}"${n==="!"?` title="불러오지 못했어요. 연결을 확인하세요."`:""}><b>${n==null?"…":n==="!"?"–":(typeof n==="number"?n.toLocaleString():n)}</b><span>${esc(t)}</span></button>`).join("")}</div>`;
+  return `<div id="workCounts"><h2 style="margin-top:6px">오늘 할 일</h2><div class="todaystrip">${items.map(([k,t,n,tone,attr])=>`<button type="button" data-asec="${k}" ${attr||""} class="${n==="!"?"":n?tone||"":"zero"}"${n==="!"?` title="불러오지 못했어요. 연결을 확인하세요."`:""}><b>${n==null?"…":n==="!"?"–":(typeof n==="number"?n.toLocaleString():n)}</b><span>${esc(t)}</span></button>`).join("")}</div>${countRetry()}</div>`;
 }
 function vAdmin(){
   qrCount(); // at most every 2 minutes; redraws only when the number changes
@@ -918,9 +1023,9 @@ function vAdmin(){
   const setupNotice=!FB&&S.me&&S.me!=="local"&&!rolesReady()?`<div class="notice"><b>권한 설정 전이에요.</b> 지금은 참여자 모두가 미등록 처리·등 정보 수정까지 할 수 있어요. 관리자를 지정하면 그때부터 관리자만 그 일을 하고, 나머지는 점검자·주민으로 나뉘어요.${S.canWrite?` <button class="btn sm" id="claimAdmin" style="margin-left:6px">내가 관리자 되기</button>`:""}</div>`:"";
   const keys=adminKeys().filter(k=>k!=="open"||!DEV.field);
   const openList=`<h2 style="margin-top:6px">조치가 필요한 등 <span class="muted">${open.length}</span>${open.length>6?`<button class="btn ghost sm" data-asec="open" style="float:right">전체 보기</button>`:""}</h2>
-  <div class="list">${open.length?open.slice(0,6).map(lightRow).join(""):`<div class="empty">모든 가로등이 정상이에요.</div>`}</div>`;
+  <div class="list">${open.length?open.slice(0,6).map(lightRow).join(""):`<div class="empty">등록된 고장·수리중·점검필요 상태가 없어요.</div>`}</div>`;
   return `${setupNotice}${tally(false)}${updateBanner()}
-  ${DEV.field?openList:todayStrip()}
+  ${DEV.field?fieldWorkStrip()+(open.length?openList:""):todayStrip()}
   ${adminMenu(keys)}
   ${DEV.field?"":openList}
   ${myRoleLine()}<p class="muted devmode">화면 방식: <b>${DongguDevice.label(DEV.kind)}</b>${DEV.mode==="auto"?" (자동)":""} <button type="button" class="linkbtn" data-devmode-open>바꾸기</button></p>${verFoot()}${FB&&!can("admin")?DGSecurity.devicePanel()+`<button class="btn ghost sm" id="fbSignOut">로그아웃</button>`:""}`;
@@ -1204,11 +1309,16 @@ function preparedLightHTML(id){
   const asset=row=>row?[row.code,row.label].filter(Boolean).map(esc).join(' · '):'보관한 연결 정보 없음';
   return `<div class="panel" id="preparedLight"><h3>출동 준비 자료 · 받은 시각의 사본</h3><p class="muted">${fmtDT(saved.preparedAt)} · ${saved.source==='server'?'서버에서 받은 자료':'이 기기에서 준비한 자료'} · 이후 변경 내용은 다시 받아야 반영돼요.</p><h4>보관한 신고 ${saved.reports.length}건</h4>${saved.reports.length?saved.reports.map(r=>`<p><b>${esc(r.issue||'신고')}</b> · ${esc(r.status||'')}<br>${esc(r.desc||'추가 내용 없음')}</p>`).join(''):'<p class="muted">준비한 작업·시설 범위에 보관한 신고가 없어요.</p>'}<h4>보관한 분전함·회로 연결</h4><p>분전함: ${asset(saved.cabinet)}<br>회로: ${asset(saved.circuit)}</p>${saved.link?.confirmationNote?`<p class="muted">연결 확인: ${esc(saved.link.confirmationNote)}</p>`:''}</div>`;
 }
-document.addEventListener('input',event=>{if(draft&&event.target.matches?.('#iInsulation,#iLeakage,[data-inspection-reason]')){syncInspectionEvidence(draft);globalThis.DGIntegration?.scheduleDraft()}});
+document.addEventListener('input',event=>{
+  if(!draft)return;
+  const el=event.target;
+  if(el.matches?.('#iInsulation,#iLeakage,[data-inspection-reason]')){syncInspectionEvidence(draft);globalThis.DGIntegration?.scheduleDraft()}
+  if(el.value?.trim()&&(el.getAttribute?.('aria-describedby')==='inspectionError'||el.id==='iMemo'&&$("#checks .inspection-error")))clearInspectionError();
+});
 function restoreDraft(id){const d=DRAFTS[id];if(!d)return false;draft=d;
   Object.entries(d.checks||{}).forEach(([k,v])=>document.querySelectorAll(`#checks [data-ck="${k}"]`).forEach(b=>b.setAttribute("aria-pressed",b.dataset.v===v)));
   if(d.result)document.querySelectorAll("#resSeg button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.res===d.result));
-  const m=$("#iMemo");if(m&&d.memo)m.value=d.memo;document.querySelectorAll('[data-inspection-reason]').forEach(el=>{el.value=d.checkReasons?.[el.dataset.inspectionReason]||'';el.hidden=!['uninspected','na'].includes(d.checks[el.dataset.inspectionReason])});for(const[k,id]of[['insulationResistance','iInsulation'],['leakageCurrent','iLeakage']]){const input=$("#"+id),reading=d.readings?.find(r=>r.kind===k);if(input&&reading)input.value=reading.value}renderPhotoStrip();toast("작성 중이던 점검 내용을 불러왔어요.");return true}
+  const m=$("#iMemo");if(m&&d.memo)m.value=d.memo;document.querySelectorAll('[data-inspection-reason]').forEach(el=>{el.value=d.checkReasons?.[el.dataset.inspectionReason]||'';el.hidden=!['uninspected','na'].includes(d.checks[el.dataset.inspectionReason])});for(const[k,id]of[['insulationResistance','iInsulation'],['leakageCurrent','iLeakage']]){const input=$("#"+id),reading=d.readings?.find(r=>r.kind===k);if(input&&reading)input.value=reading.value}suggestResult();renderPhotoStrip();toast("작성 중이던 점검 내용을 불러왔어요.");return true}
 async function openLight(id){
   const l=byId(id);if(!l)return;
   draft={lightId:id,checks:{},checkReasons:{},readings:[],photo:null,photos:[],result:null};
@@ -1216,7 +1326,7 @@ async function openLight(id){
   openSheet(`<div class="sheet-head st-${esc(l.status)}"><div><h3 style="font-size:19px">${kindBadge(l.kind)}${l.reg?`<span class="reg ${l.reg==="대장반영"?"ok":""}">${esc(l.reg)}</span>`:""}${esc(l.code)} <span class="chip">${esc(l.status)}</span></h3>
     <div class="muted">${esc(adongOf(l)||"")}${adongOf(l)!==l.dong?` · ${esc(l.dong)}`:""}${l.road?` · ${esc(l.road)}`:""} · ${esc(l.address)}</div><div class="muted">${esc(l.lampType||"")}${l.installedYear?` · ${esc(l.installedYear)}년 설치`:""}${l.poleNo?` · 전주 ${esc(l.poleNo)}`:""}${l.lampId?` · 관리ID ${esc(l.lampId)}`:""} · 마지막 점검 ${fmtD(l.lastInspected)}${PT_LAST[l.id]?` · 순찰 기록 ${fmtD(PT_LAST[l.id].at)}${PT_LAST[l.id].mark?` (${esc(PT_LAST[l.id].mark)})`:" · GPS 근접 통과(점등 미확인)"}`:""}</div></div>
     ${can("admin")?`<button class="btn ghost sm hact" data-ledit="${esc(l.id)}">정보 수정</button>`:""}<button class="x" aria-label="닫기" data-close>×</button></div>
-    ${repBox(l)}
+    <div id="inspectionExtras"><details class="inspection-extra"><summary>대표 사진</summary>${repBox(l)}</details></div>
     ${posBox(l)}
     ${(()=>{const li=lightInfo(l);if(!li)return"";return `<div class="muted" style="margin:2px 0 6px">💡 예상 조명 반경 ${li.reach}m${li.on===0?" · 현재 꺼짐":li.on<1?" · 점검필요로 감쇠":""}${li.n1?` · 가장 가까운 등 ${esc(li.n1.code)} ${li.n1.d}m`:""}${li.gapNow?` · <span style="color:var(--warn)">이웃 등과 간격이 넓어요</span>`:""}${li.riskIfOut?` · <span style="color:var(--bad)">꺼지면 ${li.riskIfOut}개 구간이 어두워져요</span>`:""}</div>`})()}
     ${l.redoNote?`<div class="notice slim"><b>재점검 요청</b> ${esc(l.redoNote)}</div>`:""}
@@ -1227,19 +1337,19 @@ async function openLight(id){
     <div class="subnav" id="lightNav"><button type="button" data-sjump="shCheck">점검표</button><button type="button" data-sjump="shRes">결과·사진</button><button type="button" data-sjump="shHist">이력</button><button type="button" data-sjump="shGal">사진 이력</button><button type="button" data-dossier="${esc(l.id)}" style="margin-left:auto;border-style:dashed">이력서 인쇄</button>${l.edits&&l.edits.length?`<button type="button" data-sjump="shEdit">변경 이력</button>`:""}</div>
     <h2 id="shCheck">점검표</h2>
     <div class="panel" id="checks">${CHECKS.map(([k,t,s])=>`<div class="check inspection-check"><div class="q">${t}<small>${s}</small></div><div class="pair inspection-outcomes" role="group" aria-label="${t}"><button class="g" data-ck="${k}" data-v="ok" aria-pressed="false">양호</button><button class="b" data-ck="${k}" data-v="bad" aria-pressed="false">불량</button><button data-ck="${k}" data-v="uninspected" aria-pressed="false">미실시</button><button data-ck="${k}" data-v="na" aria-pressed="false">해당 없음</button></div><input class="f-in inspection-reason" data-inspection-reason="${k}" aria-label="${t} 미실시·해당 없음 사유" maxlength="300" placeholder="미실시·해당 없음 사유 (또는 아래 공통 메모)" hidden></div>`).join("")}
-      <div class="split"><button class="btn ghost sm" id="allOk">모두 양호</button><button class="btn ghost sm" id="tiltBtn">등주 기울기 측정</button></div>
+      <div class="split"><button class="btn ghost sm" id="allOk">빈 ${CHECKS.length}개만 양호</button><button class="btn ghost sm" id="tiltBtn">등주 기울기 측정</button></div>
       <div id="tiltBox" hidden></div></div>
     <div class="panel"><h3>전기 측정값 (선택)</h3><p class="muted">실제로 측정한 값만 기록해요. 값만으로 합격 판정을 자동으로 내리지 않아요. 측정하지 못한 항목은 미실시로 남겨 주세요.</p><div class="grid2"><div><label class="f" for="iInsulation">절연저항 (MΩ)</label><input class="f-in" id="iInsulation" type="number" min="0" max="1000000000" step="any" placeholder="측정한 경우 입력"></div><div><label class="f" for="iLeakage">누설전류 (mA)</label><input class="f-in" id="iLeakage" type="number" min="0" max="1000000000" step="any" placeholder="측정한 경우 입력"></div></div></div>
     <label class="f" id="shRes">점검 결과</label>
-    <div class="seg" id="resSeg">${["정상","점검필요","고장"].map(s=>`<button type="button" data-res="${s}" aria-pressed="false">${s}</button>`).join("")}</div>
-    <p class="muted" id="resHint">불량 항목을 체크하면 결과가 자동으로 제안돼요.</p>
+    <div class="seg" id="resSeg">${["정상","점검필요","고장"].map(s=>`<button type="button" data-res="${s}" aria-pressed="false" aria-describedby="resHint" ${s==="정상"?"disabled":""}>${s}</button>`).join("")}</div>
+    <p class="muted" id="resHint">빈 항목은 미실시로 남고, 모든 항목을 확인하면 정상 판정을 선택할 수 있어요.</p>
     <label class="f" for="iMemo">메모</label><textarea class="f-in" id="iMemo" placeholder="측정값, 조치 내용, 필요한 부품 등"></textarea>
     <label class="f">현장 사진 <span class="muted">최대 ${PHOTO_MAX}장 · 찍은 뒤 구분(전경·표찰·고장 부위·조치 전/후)을 고르고 빨간 펜으로 표시할 수 있어요</span></label><div class="photo-in"><button type="button" class="btn ghost sm" data-pick="iPhoto">사진 찍기</button><button type="button" class="btn ghost sm" data-pick="iPhotoLib">앨범에서 선택</button><input type="file" id="iPhoto" accept="image/*" capture="environment" hidden><input type="file" id="iPhotoLib" accept="image/*" multiple hidden></div><div class="pstrip" id="iPhotos"></div>
-    ${S.canWrite&&can("inspect")?`<div class="sheet-foot"><button class="btn sodium block" id="saveInsp">점검 결과 저장</button></div>`:""}
+    ${S.canWrite&&can("inspect")?`<div class="sheet-foot inspection-foot"><div id="inspectionProgress" role="status">0/${CHECKS.length} 입력 · 점검할 항목을 선택하세요</div><div id="inspectionPending" role="status" hidden><span></span><button class="btn ghost sm" type="button" data-asec="outbox">대기함 보기</button></div><button class="btn sodium block" id="saveInsp">점검 결과 저장</button></div>`:""}
     <h2 id="shHist">점검 이력</h2><div id="histBox" class="muted">불러오는 중…</div>
     <h2 id="shGal">사진 이력 <span class="muted" id="galN"></span></h2><div id="galBox" class="muted">불러오는 중…</div>
     ${l.edits&&l.edits.length?`<h2 id="shEdit">정보 변경 이력</h2><div class="panel">${editHistory(l)}</div>`:""}`);
-  restoreDraft(id);loadGallery(id);ensureRepPhotos(l).then(()=>refreshRepBox(id));posCheckStart(id);
+  restoreDraft(id);if(typeof refreshPendingStatus==="function")refreshPendingStatus();loadGallery(id);ensureRepPhotos(l).then(()=>refreshRepBox(id));posCheckStart(id);
   const historyOwner={draft,db,actor:S.me,namespace:globalThis.DGOffline?.namespace,nav:navGen()},historyCurrent=()=>historyOwner.draft===draft&&historyOwner.db===db&&historyOwner.actor===S.me&&historyOwner.namespace===globalThis.DGOffline?.namespace&&historyOwner.nav===navGen();
   try{
     let prepared=navigator.onLine===false?await globalThis.DGFieldKit?.forLight?.('inspections',id):null,rows;
@@ -1249,13 +1359,40 @@ async function openLight(id){
   }catch(e){const b=$("#histBox");if(b&&historyCurrent())b.textContent="기록을 불러오지 못했어요."}
 }
 function suggestResult(){
-  const bad=CHECKS.filter(([k])=>draft.checks[k]==="bad").map(([k])=>k);
-  const severe=bad.some(k=>["lamp","leak","pole"].includes(k));
-  const incomplete=CHECKS.some(([key])=>!draft.checks[key]||draft.checks[key]==="uninspected");
-  const r=Object.keys(draft.checks).length===0?null:severe?"고장":bad.length||incomplete?"점검필요":"정상";
-  if(r&&!draft.manual){draft.result=r;document.querySelectorAll("#resSeg button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.res===r))}
-  const h=$("#resHint");if(h)h.textContent=severe?"점등·누전·등주 불량은 고장으로 제안돼요.":bad.length?`불량 ${bad.length}개 항목이 있어요.`:incomplete?"미실시 항목이 있어 정식 점검 완료로 처리하지 않아요. 사유를 기록해 주세요.":"확인한 항목과 현장 상황에 맞게 결과를 선택해 주세요.";
+  if(!draft)return;
+  const {checks}=draft,keys=CHECKS.map(([k])=>k);
+  const {blank,skipped,bad,inspectionComplete,minimum,result}=DGInspectionCore.assess(checks,keys,draft.manual?draft.result:null);
+  const answered=keys.length-blank.length;
+  // A temporary mandatory escalation must not become a manual choice.
+  if(draft.manual&&result!==draft.result)draft.manual=false;
+  draft.result=answered||draft.manual?result:null;
+  document.querySelectorAll("#checks [data-ck]").forEach(b=>b.setAttribute("aria-pressed",checks[b.dataset.ck]===b.dataset.v));
+  document.querySelectorAll("#checks [data-inspection-reason]").forEach(el=>{el.hidden=!["uninspected","na"].includes(checks[el.dataset.inspectionReason])});
+  document.querySelectorAll("#resSeg button").forEach(b=>{
+    const choice=b.dataset.res;
+    b.setAttribute("aria-pressed",choice===draft.result);
+    b.disabled=(choice==="정상"&&minimum!=="정상")||(choice==="점검필요"&&minimum==="고장");
+    b.setAttribute("aria-describedby","resHint");
+  });
+  const fill=$("#allOk");
+  if(fill){fill.disabled=!blank.length;fill.textContent=blank.length?"빈 "+blank.length+"개만 양호":"빈 항목 없음"}
+  const h=$("#resHint");
+  if(h)h.textContent=minimum==="고장"?"점등·누전·등주 불량은 고장으로 저장돼요.":bad.length?"불량 항목이 있으면 정상으로 저장할 수 없어요.":!inspectionComplete?"빈 항목과 미실시는 사유가 필요해요. 정식 점검일은 갱신하지 않아요.":"확인한 항목과 현장 상황에 맞게 결과를 선택해 주세요.";
+  const progress=$("#inspectionProgress");
+  if(progress)progress.textContent=[answered+"/"+keys.length+" 입력",bad.length?"불량 "+bad.length:"",skipped.length?"미실시 "+skipped.length:"",draft.result||"판정 대기"].filter(Boolean).join(" · ");
 }
+function showInspectionError(input,message){
+  if(!input)return;
+  clearInspectionError();
+  const note=document.createElement("p");note.id="inspectionError";note.className="inspection-error";note.setAttribute("role","alert");note.textContent=message;
+  input.setAttribute("aria-invalid","true");input.setAttribute("aria-describedby",note.id);
+  input.after(note);input.focus({preventScroll:true});input.scrollIntoView({block:"center",behavior:"instant"});
+}
+function clearInspectionError(){
+  const note=$("#inspectionError");if(!note)return;
+  const input=note.previousElementSibling;input?.removeAttribute("aria-invalid");input?.removeAttribute("aria-describedby");note.remove();
+}
+
 const INSPECTION_JOBS=new WeakMap(),INSPECTION_BUSY=new Set();
 function inspectionDraftKey(d){return JSON.stringify({checks:d.checks,checkReasons:d.checkReasons||{},readings:d.readings||[],result:d.result,memo:(d.memo||"").trim().slice(0,1000),tilt:d.tilt,photo:d.photo,photos:d.photos||[]})}
 function newInspectionJob(l,source){
@@ -1377,6 +1514,8 @@ document.addEventListener("click",async e=>{
   if(t.dataset.rvmap!==undefined){openReviewMap(t.dataset.rvmap);return}
   if(t.dataset.rvreg){reviewToForm(t.dataset.rvreg);return}
   if(t.id==="csv4"){exportReviewCSV();return}
+  if(t.id==="workRetry"){if(!todayStrip.loading){todayStrip.at=0;todayStrip.failed=false;render();$("#workCounts [data-work-shortcut]")?.focus({preventScroll:true})}return}
+  if(t.dataset.workShortcut){if(S.canWrite&&can("inspect")&&window.DGOperations){DGOperations.applyShortcut(t.dataset.workShortcut,DEV.field);openAdminSection("works")}return}
   if(t.dataset.asec){if(t.dataset.irunreviewed!==undefined){IR.period=0;IR.only=true;IR.result="전체";IR.who="전체";if(!IR.more&&!IR.loading&&S.insp.length>=40)inspLoadMore()}openAdminSection(t.dataset.asec);return}
   if(t.id==="sync"){if(can("inspect")&&ADMIN_SECTIONS.outbox)openAdminSection("outbox");else toast(t.title||"동기화 상태");return}
   if(t.dataset.devmodeOpen!==undefined){devModeChoose();return}
@@ -1395,8 +1534,8 @@ document.addEventListener("click",async e=>{
     try{localStorage.setItem("dg_mapCluster",GM.cluster?"1":"0")}catch(e){}
     t.setAttribute("aria-pressed",String(GM.cluster));
     $("#mapMarkerHint").textContent=mapMarkerHint();
-    toast(GM.cluster?"묶어 보기를 켰어요.":"묶어 보기를 껐어요. 모든 시설을 실제 위치에 점으로 보여 줘요.");
-    drawMapMarkers();return;
+    toast(GM.cluster?"묶어 보기를 켰어요.":"대장 좌표에 개별 표시해요. 추정 위치도 포함됩니다.");
+    drawMapMarkers();if(GM.sel){GM.group=GM.groups.get(GM.sel)||null;const selected=byId(GM.sel);if(selected)$("#mapCard").innerHTML=mapCardHtml(selected)}return;
   }
   if(t.dataset.maphit){mapFocus(t.dataset.maphit);return}
   if(t.id==="mapNear"){mapNear();return}
@@ -1406,9 +1545,9 @@ document.addEventListener("click",async e=>{
   if(t.dataset.mapRoute){mapRoute(t.dataset.mapRoute);return}
   if(t.dataset.mapMove&&t.closest("#mapCard")){mapMoveStop(t.dataset.id,t.dataset.mapMove);return}
   if(t.dataset.kind&&t.closest("#arKind")){ar.kind=t.dataset.kind;document.querySelectorAll("#arKind button").forEach(b=>b.setAttribute("aria-pressed",b===t));arList();arDraw();return}
-  if(t.dataset.ck&&draft){draft.checks[t.dataset.ck]=t.dataset.v;t.parentElement.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b===t));const reason=document.querySelector(`[data-inspection-reason="${t.dataset.ck}"]`);if(reason)reason.hidden=!["uninspected","na"].includes(t.dataset.v);suggestResult();return}
-  if(t.id==="allOk"&&draft){CHECKS.forEach(([k])=>draft.checks[k]="ok");document.querySelectorAll("#checks .pair button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.v==="ok"));draft.manual=false;suggestResult();return}
-  if(t.dataset.res&&draft){draft.result=t.dataset.res;draft.manual=true;document.querySelectorAll("#resSeg button").forEach(b=>b.setAttribute("aria-pressed",b===t));return}
+  if(t.dataset.ck&&draft){draft.checks[t.dataset.ck]=t.dataset.v;clearInspectionError();suggestResult();return}
+  if(t.id==="allOk"&&draft){for(const [key] of CHECKS)if(!draft.checks[key])draft.checks[key]="ok";clearInspectionError();suggestResult();return}
+  if(t.dataset.res&&draft&&!t.disabled){draft.result=t.dataset.res;draft.manual=true;suggestResult();return}
   if(t.id==="saveInsp"){if(need("inspect"))saveInspection();return}
   if(t.id==="fbSignIn"){fbSignIn();return}
   if(t.id==="fbSignOut"){fbSignOut();return}
@@ -1534,7 +1673,7 @@ document.addEventListener("click",async e=>{
   if(t.dataset.ptdrop){if(pt.on&&$("#ptHistory")?.open&&!await dgConfirm("이 순찰 기록을 빼고 다시 확인할까요?",{ok:"빼기",cancel:"그대로 두기"}))return;pt.marks=pt.marks.filter(m=>m.id!==t.dataset.ptdrop);if($("#ptSumm"))ptSummary();else ptDraw(true);return}
   if(t.id==="ptUndo"){ptUndoLast();return}
   if(t.id==="ptVoice"){pt.voice=!pt.voice;t.setAttribute("aria-pressed",pt.voice);if(pt.voice)ptSay("음성 안내를 켰어요.");return}
-  if(t.id==="ptPause"){pt.paused=!pt.paused;t.textContent=pt.paused?"순찰 재개":"일시정지";t.setAttribute("aria-pressed",pt.paused);return}
+  if(t.id==="ptPause"){pt.paused=!pt.paused;t.textContent=pt.paused?"계속":"일시정지";t.setAttribute("aria-pressed",pt.paused);return}
   if(t.id==="ptEnd"){if(await ptEndOk())ptFinish();return}
   if(t.id==="ptSave"){if(need("inspect"))ptSave(t);return}
   if(t.id==="ptContinue"){ptContinue();return}
@@ -1984,7 +2123,7 @@ function reportData(){
   const aKeys=[...new Set([...lights.map(reportDong),...ins.map(inspectionDong)])].sort((x,y)=>adongOrder(x)-adongOrder(y));
   const byDong=aKeys.map(d=>{const ls=lights.filter(l=>reportDong(l)===d),ii=ins.filter(i=>inspectionDong(i)===d);return{d,n:ls.length,insp:ii.length,ok:ii.filter(i=>i.result==="정상").length,warn:ii.filter(i=>i.result==="점검필요").length,bad:ii.filter(i=>i.result==="고장").length,open:ls.filter(l=>l.status!=="정상").length}}).sort((x,y)=>y.insp-x.insp||y.n-x.n);
   const byWho=[...new Set(ins.map(i=>i.inspector).filter(Boolean))].map(w=>{const ii=ins.filter(i=>i.inspector===w);return{w,n:ii.length,ok:ii.filter(i=>i.result==="정상").length,warn:ii.filter(i=>i.result==="점검필요").length,fault:ii.filter(i=>i.result==="고장").length,bad:ii.filter(i=>i.result!=="정상").length,ph:ii.reduce((s,i)=>s+(i.photoN||(i.photo?1:0)),0),pt:ii.filter(i=>i.patrol).length}}).sort((x,y)=>y.n-x.n);
-  return{a,b,lights,ins,all,open,pats,pend,edits,byDong,byWho};
+  return{a,b,lights,ins,all,open,pats,pend,edits,byDong,byWho,...DGOperationsCore.inspectionMetrics(ins)};
 }
 function reportControls(){
   const seg=(key,opts,cur)=>`<div class="seg">${opts.map(([v,t])=>`<button type="button" data-rep="${key}" data-v="${v}" aria-pressed="${String(cur)===String(v)}">${t}</button>`).join("")}</div>`;
@@ -2005,7 +2144,7 @@ function reportSection(forPrint=false){
   const controls=reportControls();
   if(!REP.data&&!REP.loading&&!REP.err)setTimeout(repLoad,0);
   if(!REP.data)return controls+`<div class="panel"><p role="${REP.err?"alert":"status"}">${esc(REP.err||"기간 전체 기록을 불러오는 중이에요…")}</p>${REP.err&&!range.error?`<button class="btn sm" id="repRefresh">다시 불러오기</button>`:""}</div>`;
-  const {a,b,lights,ins,all,open,pats,pend,edits,byDong,byWho}=reportData();
+  const {a,b,lights,ins,all,open,pats,pend,edits,byDong,byWho,uniqueInspected,incompleteCount}=reportData();
   const cnt=r=>ins.filter(i=>i.result===r).length;
   const faults={};ins.forEach(i=>inspectionFaults(i).forEach(f=>faults[f]=(faults[f]||0)+1));const faultTop=Object.entries(faults).sort((x,y)=>y[1]-x[1]);
   // 6-month trend from everything loaded (not just the period)
@@ -2021,7 +2160,7 @@ function reportSection(forPrint=false){
     <div class="cover"><h2>${esc(title)}</h2><div class="muted">기간 ${periodTxt} · 작성 ${repDate(Date.now(),true)} · ${esc(S.names[S.me]||"담당자")}</div><div class="report-meta"><span>선택 범위: ${esc(dongLabel(REP.dong))}</span><span>기간 자료 조회: ${repDate(REP.data.at,true)}</span><span>자료 출처: ${esc(reportSourceText())}</span><span>내역 범위: ${REP.detail==="all"?"전체 점검":"이상 발견만"} · 사진 부록 ${REP.photos?"포함":"제외"}</span></div></div>
     <div class="kpi"><div><b>${lights.length.toLocaleString()}</b><span>현재 대상 시설</span></div><div><b>${ins.length}</b><span>기간 점검 기록 건수</span></div><div><b>${open.length}</b><span>현재 조치 필요</span></div>
       <div><b style="color:var(--ok)">${cnt("정상")}</b><span>정상</span></div><div><b style="color:var(--warn)">${cnt("점검필요")}</b><span>점검필요</span></div><div><b style="color:var(--bad)">${cnt("고장")}</b><span>고장</span></div></div>
-    <div class="report-reading-notes"><p>점검은 기록 건수이며, 같은 시설의 반복 점검을 포함해요. 현재 대상 시설·현재 조치 필요는 작성 시점의 현황으로 기간 실적과 달라요.</p><p>행정동은 현재 시설 정보를 우선 사용해요. 현재 시설이 없는 동의 과거 기록도 포함하고, 확인되지 않은 동은 별도로 집계해요.</p><p>${REP.dong==="전체"?"순찰은 선택 기간의 전체 세션이에요.":"순찰은 선택한 동이 포함된 전체 세션의 거리·통과·표시예요. 해당 동 안의 구간만 계산한 값은 아니에요."} 누적 통과 기록은 같은 시설의 중복을 포함하며 점등 확인 건수가 아니에요.</p></div>
+    <div class="report-reading-notes"><p><b>정식 점검 시설 ${uniqueInspected}개 · 미완료 기록 ${incompleteCount}건</b> · 정식 점검 시설은 미완료를 제외하고 시설별로 한 번만 세요. 완료 구분이 없는 이전 기록은 포함해요.</p><p>점검은 기록 건수이며, 같은 시설의 반복 점검을 포함해요. 현재 대상 시설·현재 조치 필요는 작성 시점의 현황으로 기간 실적과 달라요.</p><p>행정동은 현재 시설 정보를 우선 사용해요. 현재 시설이 없는 동의 과거 기록도 포함하고, 확인되지 않은 동은 별도로 집계해요.</p><p>${REP.dong==="전체"?"순찰은 선택 기간의 전체 세션이에요.":"순찰은 선택한 동이 포함된 전체 세션의 거리·통과·표시예요. 해당 동 안의 구간만 계산한 값은 아니에요."} 누적 통과 기록은 같은 시설의 중복을 포함하며 점등 확인 건수가 아니에요.</p></div>
     <h3>월별 점검 추이 <span class="muted">최근 6개월</span></h3>
     <div class="trend">${trend.map(t=>{const tot=t.ok+t.warn+t.bad;const h=v=>Math.round(v/tmax*84);return `<div class="m"><b>${tot||""}</b><div class="bar" style="height:${h(tot)}px">${t.ok?`<i style="height:${h(t.ok)}px;background:var(--ok)" title="정상 ${t.ok}"></i>`:""}${t.warn?`<i style="height:${h(t.warn)}px;background:var(--warn)" title="점검필요 ${t.warn}"></i>`:""}${t.bad?`<i style="height:${h(t.bad)}px;background:var(--bad)" title="고장 ${t.bad}"></i>`:""}</div><small>${t.m.slice(2)}</small></div>`}).join("")}</div>
     <div class="legend"><span><i style="background:var(--ok)"></i>정상</span><span><i style="background:var(--warn)"></i>점검필요</span><span><i style="background:var(--bad)"></i>고장</span></div>
@@ -2108,8 +2247,8 @@ async function printSheet(btn){
     }});
   }catch(error){toast(error.message||"인쇄 자료를 준비하지 못했어요.")}
 }
-function repSummaryText(){const {a,b,ins,open,pats}=reportData();
-  return `[${dongLabel(REP.dong)} 가로등 점검 요약] ${repDate(a)}~${repDate(b)}\n점검 ${ins.length}건 (정상 ${ins.filter(i=>i.result==="정상").length} · 점검필요 ${ins.filter(i=>i.result==="점검필요").length} · 고장 ${ins.filter(i=>i.result==="고장").length})\n현재 조치 필요 ${open.length}개\n야간 순찰 ${pats.length}회`}
+function repSummaryText(){const {a,b,ins,open,pats,uniqueInspected,incompleteCount}=reportData();
+  return `[${dongLabel(REP.dong)} 가로등 점검 요약] ${repDate(a)}~${repDate(b)}\n점검 ${ins.length}건 (정상 ${ins.filter(i=>i.result==="정상").length} · 점검필요 ${ins.filter(i=>i.result==="점검필요").length} · 고장 ${ins.filter(i=>i.result==="고장").length})\n정식 점검 시설 ${uniqueInspected}개 · 미완료 기록 ${incompleteCount}건\n현재 조치 필요 ${open.length}개\n야간 순찰 ${pats.length}회`}
 async function exportReportCSV(){
   const range=repRange();if(range.error){REP.err=range.error;REP.data=null;toast(range.error);render();return}
   if(REP.data&&REP.data.key!==reportQueryKey())REP.data=null;
@@ -2463,7 +2602,7 @@ function repBox(l){
     <div class="slots">${REP_SLOTS.map(k=>{const e=reps[k],src=slotImg(k,e);
       return `<div class="slot">${src==="loading"?`<div class="ph" aria-hidden="true"><span class="spin"></span></div>`:src?`<button type="button" class="img" style="background-image:url('${src.replace(/'/g,"%27")}');background-size:cover;background-position:center" data-repview="${esc(l.id)}" data-slot="${k}" aria-label="${k} 크게 보기"></button>`:`<button type="button" class="ph" data-repshoot="${k}" aria-label="${k} 사진 찍기" ${w?"":"disabled"}>＋</button>`}
         <div class="lab"><span>${k}</span>${e&&e.at?`<small>${fmtD(e.at)}</small>`:""}</div>
-        ${w?`<div class="ops"><button type="button" class="btn ghost sm" data-repshoot="${k}" title="찍기">📷</button><button type="button" class="btn ghost sm" data-repshoot="${k}" data-lib="1" title="앨범">🖼</button>${e?`<button type="button" class="btn ghost sm" data-repclear="${k}" title="빼기">×</button>`:""}</div>`:""}</div>`}).join("")}</div>
+        ${w?`<div class="ops"><button type="button" class="btn ghost sm" data-repshoot="${k}" aria-label="${k} 촬영" title="찍기">📷</button><button type="button" class="btn ghost sm" data-repshoot="${k}" data-lib="1" aria-label="${k} 앨범에서 선택" title="앨범">🖼</button>${e?`<button type="button" class="btn ghost sm" data-repclear="${k}" aria-label="${k} 대표 사진 빼기" title="빼기">×</button>`:""}</div>`:""}</div>`}).join("")}</div>
     ${w?`<input type="file" id="repPhoto" accept="image/*" capture="environment" hidden><input type="file" id="repPhotoLib" accept="image/*" hidden>`:""}</div>`;
 }
 function refreshRepBox(id){const b=$("#repBox"),l=byId(id);if(!b||!l||b.dataset.id!==id)return;b.outerHTML=repBox(l)}
@@ -2921,7 +3060,7 @@ function mapVisiblePts(){return gmapPts.filter(l=>(gmapKind==="전체"||(l.kind|
 function mapStatusCounts(arr){const c={"전체":arr.length};arr.forEach(l=>{c[l.status]=(c[l.status]||0)+1;if(isDue(l))c["주기 경과"]=(c["주기 경과"]||0)+1});return c}
 function statusChips(cur,id,counts){return `<div class="seg kindseg mapstat" id="${id}">${MAP_STATUS.filter(s=>s==="전체"||counts[s]).map(s=>`<button type="button" data-mstat="${s}" aria-pressed="${s===cur}">${s==="전체"?"":`<i style="background:${s==="주기 경과"?"#B86E00":STAT_COL[s]};border-radius:50%"></i>`}${s}${s!=="전체"?` <span class="muted" style="font-size:11px">${counts[s]}</span>`:""}</button>`).join("")}</div>`}
 function mapLegend(){return LSTAT.map(s=>`<button type="button" class="st-${s}" data-legend="${s}" aria-pressed="${!GM.hidden.has(s)}" title="${GM.hidden.has(s)?"다시 보이기":"잠시 숨기기"}"><i></i>${s}</button>`).join("")}
-function mapMarkerHint(){return "마커 속은 상태, 테두리는 종류예요. "+(GM.cluster||GM.route?"확대 후 겹친 숫자를 누르면 시설 목록이 열려요.":"겹친 점을 누르면 가까운 시설 목록이 열려요.")}
+function mapMarkerHint(){return "마커 속은 상태, 테두리는 종류예요. "+(GM.cluster||GM.route?"확대 후 겹친 숫자를 누르면 시설 목록이 열려요.":"대장 좌표에 표시해요. 추정 위치 포함 · 겹친 점은 눌러서 선택하세요.")}
 function mapFilterState(){return {kind:gmapKind,status:GM.status,hidden:[...GM.hidden],q:GM.q,sel:GM.sel,group:GM.group?GM.group.slice():null}}
 /* A count marker stays at an actual member coordinate. Circular 44 px targets have separated anchors. */
 function mapMarkerGroups(lights,z,exact=false){
@@ -2949,7 +3088,7 @@ function drawMapMarkers(){
     const marker=L.marker([group.lat,group.lng],{icon:L.divIcon({className:"mapstack"+(selected?" sel":"")+(issues?" issue":""),html:`<button type="button" aria-label="${esc(label)}"><span aria-hidden="true">${n}</span></button>`,iconSize:[44,44],iconAnchor:[22,22]}),keyboard:false,zIndexOffset:selected?900:500});
     marker.on("click",()=>showMapGroup(ids));marker.addTo(gmapLayer);
   };
-  const single=l=>{GM.singles.push(l);
+  const single=(l,label=l.code)=>{GM.singles.push(l);
     GM.targets.push({pts:[l],lat:l.lat,lng:l.lng});
     const sel=GM.sel===l.id,many=inView.length>800;
     const m=L.circleMarker([l.lat,l.lng],{radius:sel?11:l.reg?9:l.status==="정상"?(many?4:6):8,color:sel?"#FFCE67":l.reg?"#E89A0C":KIND_COL[l.kind]||"#fff",weight:sel?4:l.reg?3:many&&l.status==="정상"?1.5:2.5,dashArray:l.reg||l.posApprox?"3 3":null,fillColor:STAT_COL[l.status]||"#888",fillOpacity:.95,bubblingMouseEvents:false});
@@ -2960,7 +3099,16 @@ function drawMapMarkers(){
       mapPickTarget(point);
     });m.addTo(gmapLayer);
     if(sel)selectedLayer=m;
-    if(z>=GM.labelFrom&&(inView.length<=80||z>=GM.labelFrom+1)&&inView.length<=GM.labelMax)m.bindTooltip(esc(l.code),{permanent:true,direction:"right",offset:[8,0],className:"maplbl",interactive:false});
+    if(label&&(sel||z>=GM.labelFrom&&(inView.length<=80||z>=GM.labelFrom+1)&&inView.length<=GM.labelMax)){
+      let direction="right",offset=[8,0];
+      if(sel){
+        // Keep the chosen plate clear of zoom and base-layer controls on narrow maps.
+        const p=gmap.latLngToContainerPoint([l.lat,l.lng]),size=gmap.getSize();
+        if(p.x>size.x-74){direction="left";offset=[-10,0]}
+        else if(p.x>=74){direction=p.y<48?"bottom":"top";offset=[0,p.y<48?10:-10]}
+      }
+      m.bindTooltip(esc(label),{permanent:true,direction,offset,className:sel?"maplbl selected":"maplbl",interactive:false});
+    }
   };
   if(GM.route){ // a visit plan: the stops in order, numbered, joined by a dashed line; done stops are greyed
     const visible=new Map(pts.map(l=>[l.id,l])),stops=GM.route.ids.map(id=>visible.get(id)).filter(l=>l&&typeof l.lat==="number");
@@ -2969,7 +3117,24 @@ function drawMapMarkers(){
     for(const group of mapMarkerGroups(stops,z,true)){if(group.pts.length>1){stack(group);continue}const l=group.pts[0];GM.targets.push(group);const n=GM.route.order.indexOf(l.id)+1,done=GM.route.done.has(l.id),sel=GM.sel===l.id,next=GM.route.next===l.id;const m=L.marker([l.lat,l.lng],{icon:L.divIcon({className:"maprt"+(done?" done":"")+(sel?" sel":"")+(next?" next":""),html:`<div style="background:${done?"#8A98B3":STAT_COL[l.status]||"#2F3B52"}">${n}</div>`,iconSize:[28,28],iconAnchor:[14,14]}),zIndexOffset:sel?900:next?800:500,keyboard:false});m.bindTooltip(`${n}. ${esc(l.code)}${done?" · 완료":next?" · 다음 방문지":""}`,{direction:"top",offset:[0,-14]});m.on("click",()=>showMapCard(l.id));m.addTo(gmapLayer)}
     return;
   }
-  if(!GM.cluster){inView.forEach(single)}
+  if(!GM.cluster){
+    // Keep the individual hit targets. Only the label is shared at identical coordinates.
+    const locations=new Map();
+    for(const l of inView){
+      const key=l.lat+","+l.lng;
+      if(!locations.has(key))locations.set(key,[]);
+      locations.get(key).push(l);
+    }
+    for(const rows of locations.values()){
+      if(rows.length===1){single(rows[0]);continue}
+      const ids=rows.map(l=>l.id),chosen=rows.find(l=>l.id===GM.sel);
+      const label=chosen?chosen.code+" · 외 "+(rows.length-1)+"개":rows.length+"개 시설";
+      for(const l of rows){
+        GM.groups.set(l.id,ids);
+        single(l,l===(chosen||rows[0])?label:null);
+      }
+    }
+  }
   else if(z<GM.clusterBelow&&inView.length>60){
     const cells=new Map();
     for(const l of inView){const p=gmap.project([l.lat,l.lng],z);const k=Math.floor(p.x/GM.cellPx)+":"+Math.floor(p.y/GM.cellPx);let cell=cells.get(k);if(!cell){cell={pts:[],issues:0,lat:0,lng:0};cells.set(k,cell)}cell.pts.push(l);if(l.status!=="정상")cell.issues++;cell.lat+=l.lat;cell.lng+=l.lng}
@@ -2985,13 +3150,19 @@ function drawMapMarkers(){
   selectedLayer?.bringToFront();
 }
 function mapGroupRows(ids){const visible=new Map(mapVisiblePts().map(l=>[l.id,l]));return [...new Set(ids)].map(id=>visible.get(id)).filter(l=>l&&byId(l.id)).sort((a,b)=>GM.route?GM.route.order.indexOf(a.id)-GM.route.order.indexOf(b.id):String(a.code).localeCompare(String(b.code),"ko",{numeric:true}))}
+function revealMapCard(card){
+  const sheet=$("#sheet");
+  if(!sheet||!DEV.field)return;
+  const bottom=card.getBoundingClientRect().bottom-sheet.getBoundingClientRect().bottom;
+  if(bottom>0)sheet.scrollTop+=Math.ceil(bottom)+10;
+}
 function showMapGroup(ids){
   if(!gmap||gmap._dgClosing||!gmap.getContainer().isConnected)return;const card=$("#mapCard"),rows=mapGroupRows(ids);if(!card||!rows.length)return;
   if(rows.length===1){showMapCard(rows[0].id,true);return}
   mapCancelFocus();GM.sel=null;GM.group=rows.map(l=>l.id);
   const approx=rows.filter(l=>l.posApprox).length;
   card.innerHTML=`<button type="button" class="x" data-map-cardclose aria-label="목록 닫기">×</button><h4 class="mapgroup-title">가까운 시설 ${rows.length}개</h4><p class="muted small">표찰 번호를 확인하고 시설을 선택하세요.</p>${approx?`<p class="mapcard-approx">${approx}개는 분전함 기준 추정 위치예요. 현장에서 표찰과 실제 위치를 확인하세요.</p>`:""}<div class="mapgroup-list">${rows.map(l=>`<button type="button" data-map-choice="${esc(l.id)}">${kindBadge(l.kind)}<b>${GM.route?`${GM.route.order.indexOf(l.id)+1}. `:""}${esc(l.code)}</b><span class="stc st-${esc(l.status)}">${esc(l.status)}</span>${GM.route?.done.has(l.id)?'<small>완료</small>':GM.route?.next===l.id?'<small>다음 방문지</small>':""}</button>`).join("")}</div>`;
-  card.hidden=false;drawMapMarkers();card.querySelector("[data-map-choice]")?.focus({preventScroll:true});
+  card.hidden=false;drawMapMarkers();revealMapCard(card);card.querySelector("[data-map-choice]")?.focus({preventScroll:true});
 }
 /* A visit plan opened with a reorder callback lets an unfinished stop move among the stops still to visit. */
 function mapOrderControls(l){
@@ -3022,7 +3193,7 @@ function mapCardHtml(l){
 function showMapCard(id,focus=false){
   const l=mapVisiblePts().find(l=>l.id===id),card=$("#mapCard");if(!l||!byId(id)||!card||!gmap||gmap._dgClosing||!gmap.getContainer().isConnected)return;
   mapCancelFocus();if(!GM.group?.includes(id))GM.group=GM.groups.get(id)||null;
-  GM.sel=id;card.innerHTML=mapCardHtml(l);card.hidden=false;drawMapMarkers();
+  GM.sel=id;card.innerHTML=mapCardHtml(l);card.hidden=false;drawMapMarkers();revealMapCard(card);
   if(focus)card.querySelector("[data-map-open]")?.focus({preventScroll:true});
   const pt=gmap.latLngToContainerPoint([l.lat,l.lng]),h=gmap.getSize().y;if(pt.y>h-card.offsetHeight-24)gmap.panBy([0,pt.y-(h-card.offsetHeight)/2],{animate:true}); // keep the marker above the card
 }
@@ -3105,10 +3276,10 @@ function openMap(scope,one){
   navRoute("map:"+scope+(scope==="one"&&one?":"+one.id:scope==="custom"&&one?":"+(one.title||""):""),()=>openMap(scope,one));
   openSheet(`<div class="sheet-head"><div><h3 style="font-size:19px">${title} <span class="muted" id="mapCount">${pts.length.toLocaleString()}개</span></h3><div class="muted" id="mapMarkerHint">${mapMarkerHint()}</div></div><button class="x" aria-label="닫기" data-close>×</button></div>
     <div class="mapfilters">${kindChips(gmapKind,"mapKind",kindCounts(pts))}${statusChips(GM.status,"mapStat",mapStatusCounts(pts))}</div>
-    <div class="mapsearch"><input id="mapQ" type="search" placeholder="표찰 번호·주소로 찾기" enterkeyhint="search" autocomplete="off" value="${esc(GM.q)}" aria-label="지도에서 등 찾기"><button type="button" class="btn sm ghost" id="mapNear" aria-pressed="false">내 주변</button></div>
+    <div class="mapsearch"><input id="mapQ" type="search" placeholder="표찰·주소" enterkeyhint="search" autocomplete="off" value="${esc(GM.q)}" aria-label="지도에서 등 찾기"><button type="button" class="btn sm ghost" id="mapNear" aria-pressed="false">내 주변</button>${GM.route?"":`<button type="button" id="mapCluster" aria-pressed="${GM.cluster}">묶어 보기</button>`}</div>
     <div class="maphits" id="mapHits" hidden></div>
     <div class="gmap" id="gmap"><button class="btn sm locbtn" id="mapLoc" aria-pressed="false">내 위치</button><div class="mapcard" id="mapCard" hidden></div></div>
-    <div class="maplegend" id="mapLegend">${mapLegend()}<span style="margin-left:6px;border-left:1px solid var(--line);padding-left:8px">${KINDS.slice(0,2).map(k=>`<i style="background:transparent;border-color:${KIND_COL[k]}"></i>${k}`).join(" ")}</span>${GM.route?"":`<button type="button" id="mapCluster" aria-pressed="${GM.cluster}">묶어 보기</button>`}<span id="mapNote" style="margin-left:auto"></span></div>
+    <div class="maplegend" id="mapLegend">${mapLegend()}<span style="margin-left:6px;border-left:1px solid var(--line);padding-left:8px">${KINDS.slice(0,2).map(k=>`<i style="background:transparent;border-color:${KIND_COL[k]}"></i>${k}`).join(" ")}</span><span id="mapNote" style="margin-left:auto"></span></div>
     ${pts.length?"":`<div class="empty" style="margin-top:10px">위치 정보가 있는 등이 없어요.</div>`}`);
   if(!window.L){$("#mapNote").textContent="지도 라이브러리를 불러오지 못했어요.";return}
   if(gmap){gmap.remove();gmap=null}
@@ -3276,7 +3447,7 @@ function openPatrol(dong,options={}){
   ptReset();pt.end=null;pt.sessionId=DGData.newId("patrol-session");pt.on=true;pt.start=Date.now();pt.dong=dong||(myDongs().length===1?"a:"+myDongs()[0]:S.dong)||"전체";pt.total=S.lights.filter(l=>ptEligible(l)&&inDong(l,pt.dong)).length;
   pt.targets=DGData.clone(options.targets||[]);pt.planId=options.planId||"";
   const full=$("#ptFull");full.hidden=false;document.body.style.overflow="hidden";
-  full.innerHTML=`<div class="top"><b>야간 순찰</b><select id="ptDong" aria-label="진행률 기준 동" title="진행률 기준 동 · 밖의 관찰도 기록">${dongOptions(pt.dong)}</select><div class="bar"><i id="ptBar" style="width:0%"></i></div><span id="ptPct" class="muted" style="color:#A9B6CC;font-size:12px">0%</span><button class="x" id="ptEnd" aria-label="순찰 끝내기" title="순찰 끝내기">끝</button></div>
+  full.innerHTML=`<div class="top"><b>야간 순찰</b><select id="ptDong" aria-label="진행률 기준 동" title="진행률 기준 동 · 밖의 관찰도 기록">${dongOptions(pt.dong)}</select><div class="bar"><i id="ptBar" style="width:0%"></i></div><span id="ptPct" class="muted" style="color:#A9B6CC;font-size:12px">0%</span><button type="button" class="tb" id="ptPause" aria-pressed="false">일시정지</button><button class="x" id="ptEnd" aria-label="순찰 끝내기" title="순찰 끝내기">끝</button></div>
     <div class="pthud"><span><b id="ptSpd">–</b> km/h</span><span id="ptRoad"></span><span id="ptAcc"></span><span>GPS 통과 <b id="ptN">0</b></span><span>직접 관찰 <b id="ptM">0</b></span></div>
     <p style="color:#A9B6CC;font-size:12px;margin:0;padding:2px 12px 6px">선택한 동은 정확 좌표 시설의 진행률 기준이에요. 추정 좌표는 별도 정비 대상이에요. 기준 동 밖의 고장도 표시돼요. GPS 통과는 점등 확인이 아니에요.</p>
     ${pt.targets.length?`<div class="pttargets" id="ptTargets" role="status" style="color:#FFCE67;padding:8px 12px">오늘 목표 ${pt.targets.length}곳 · 직접 관찰 0곳</div>`:""}
@@ -3294,7 +3465,7 @@ function openPatrol(dong,options={}){
           <div class="ptlog" id="ptLog"></div></details><div class="muted" id="ptHeard" role="status" aria-live="polite" style="color:#8A98B3;font-size:12px;min-height:14px;padding:0 12px"></div>
       </div>
     </div>
-    <div class="bottom"><div class="seg ptview"><button type="button" data-ptview="none" aria-pressed="true">목록</button><button type="button" data-ptview="cam" aria-pressed="false">카메라</button><button type="button" data-ptview="map" aria-pressed="false">지도</button></div><button class="tb" id="ptUndo">취소</button><button class="tb" id="ptVoice" aria-pressed="false">안내</button><button class="tb" id="ptListen" aria-pressed="false">음성</button><button class="tb" id="ptPause" aria-pressed="false">정지</button></div>`;
+    <div class="bottom"><div class="seg ptview"><button type="button" data-ptview="none" aria-pressed="true">목록</button><button type="button" data-ptview="cam" aria-pressed="false">카메라</button><button type="button" data-ptview="map" aria-pressed="false">지도</button></div><button class="tb" id="ptUndo">취소</button><button class="tb" id="ptVoice" aria-pressed="false">안내</button><button class="tb" id="ptListen" aria-pressed="false">음성</button></div>`;
   try{if(PT_REUSE_ENTRY){PT_REUSE_ENTRY=false;history.replaceState({pt:1},"")}else history.pushState({pt:1},"");pt.hist=true}catch(e){}
   $("#ptHistory")?.addEventListener("toggle",()=>{if(pt.on)ptDraw(true)});
   if(!pt.resizeBound){pt.resizeBound=true;window.addEventListener("resize",()=>{if(pt.on&&$("#ptHistory")?.open)ptDraw(true)})}
@@ -3502,7 +3673,7 @@ async function patrolStartOk(owner=ptCaptureOwner()){
       // Resume the already-read, owner-bound snapshot synchronously; a second asynchronous read could target a new account.
       closeSheet(true);if(!ptOwnsContext(owner))return false;openPatrol(kept.dong);
       Object.assign(pt,kept,{on:true,paused:true,passed:new Map(kept.passed||[]),last:null,pos:kept.pos||null});
-      const button=$("#ptPause");if(button){button.textContent="재개";button.setAttribute("aria-pressed","true")}
+      const button=$("#ptPause");if(button){button.textContent="계속";button.setAttribute("aria-pressed","true")}
       ptDraw(true);toast("이전 순찰을 불러왔어요. 이동 기록은 정지 상태로 시작해요.");
     }
     return false;
@@ -3698,28 +3869,50 @@ function openAR(){
 }
 async function arStart(){
   arBindGuide();arStop(false);ar.on=true;ar.stream=null;ar.heading=null;ar.pitch=null;ar.compassOk=null;ar.watch=null;ar.lastDraw=0;ar.markerKeys=null;ar.listKey=null;ar.frozen=false;ar.offset=0;ar.raw=null;ar.courseDiff=null;ar.lastEvt=0;ar.coarse=false;ar.cacc=null;ar.badSince=0;ar.goodSince=0;ar.calMuted=0;
+  ar.pos=null;ar.acc=null;ar.gpsHeading=null;ar.gpsHeadAt=0;ar.locationError="";ar.compassUnavailable=false;
+  if($("#arLayer")){arDraw();const list=$("#arList");if(list)list.innerHTML='<div class="empty">현재 위치를 기다리는 중이에요.</div>';const count=$("#arCount");if(count)count.textContent="";const gps=$("#arGps");if(gps)gps.textContent="위치 찾는 중…"}
   clearInterval(ar.staleTimer);ar.staleTimer=setInterval(()=>{if(ar.on)arCalCheck()},2500);
   const v=$("#arCam"),wrap=$("#arwrap");if(!v||!wrap){arStop();return}
   const run=ar.run,current=()=>ar.on&&ar.run===run&&$("#arCam")===v;
   // iOS asks for the compass only inside the tap that opened this screen: ask before the camera, which awaits
   let ok=true;
   if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==="function"){try{ok=(await DeviceOrientationEvent.requestPermission())==="granted"}catch(e){ok=false}}
+  if(!current())return;
+  ar.compassUnavailable=!ok||!window.DeviceOrientationEvent;
+  const head=$("#arHead");if(head)head.textContent=window.DeviceOrientationEvent?"방향 찾는 중…":"나침반 사용 불가";
+  if(window.DeviceOrientationEvent){
+    // browsers without a compass (PCs) expose the API but never send a heading
+    if(ok)setTimeout(()=>{if(current()&&!ar.lastEvt){ar.compassUnavailable=true;const h=$("#arHead");if(h)h.textContent="이 기기에는 나침반이 없어요";arDraw()}},3000);
+    if(ok){if("ondeviceorientationabsolute" in window)window.addEventListener("deviceorientationabsolute",onHeading);window.addEventListener("deviceorientation",onHeading)}
+    else{const h=$("#arHead");if(h)h.textContent="나침반 권한 없음"}
+  }
+  const startLocation=()=>{
+    if(!current()||ar.watch!=null)return;
+    if(!navigator.geolocation){const g=$("#arGps");if(g)g.textContent="위치 사용 불가";return}
+    ar.watch=navigator.geolocation.watchPosition(p=>{if(current())onPosition(p)},error=>{
+      if(!current())return;
+      const denied=error?.code===1,g=$("#arGps");
+      if(g)g.textContent=denied?"위치 권한이 없어요":"위치 확인 중";
+      ar.locationError=denied?"위치 권한을 허용하면 가까운 등을 보여드려요.":"위치를 확인할 수 없어요. 잠시 기다리거나 센서를 다시 켜 주세요.";
+      ar.pos=null;arList();arDraw();
+    },
+    {enableHighAccuracy:true,maximumAge:2000,timeout:15000});
+  };
+  // Prepare the list without putting two fresh permission prompts on top of each other.
+  wrap.classList.add("nocam");
+  const pending=$("#arFb");
+  if(pending){
+    pending.innerHTML='<div>카메라 응답을 기다리고 있어요.<br><button type="button" class="btn sm" id="arListFirst">목록으로 찾기</button></div>';
+    $("#arListFirst").onclick=()=>{if(current()){startLocation();$("#arList")?.scrollIntoView({block:"start"})}};
+  }
+  if(navigator.permissions?.query)navigator.permissions.query({name:"geolocation"}).then(p=>{if(p.state==="granted")startLocation()}).catch(()=>{});
   let stream;
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
     if(!current()){stopMediaStream(stream);return}ar.stream=stream;v.srcObject=stream;await v.play();
-    if(!current()){stopMediaStream(stream);return}wrap.classList.remove("nocam");
+    if(!current()){stopMediaStream(stream);return}wrap.classList.remove("nocam");if(pending)pending.textContent="";
   }catch(e){stopMediaStream(stream);if(!current())return;if(ar.stream===stream)ar.stream=null;v.srcObject=null;wrap.classList.add("nocam");const fb=$("#arFb");if(fb)fb.innerHTML=`${camErrorText(e)}<br>아래 목록과 방향 안내로 찾으세요.`}
-  if(window.DeviceOrientationEvent){
-    if(!current())return;
-    // browsers without a compass (PCs) expose the API but never send a heading
-    if(ok)setTimeout(()=>{if(current()&&!ar.lastEvt){const h=$("#arHead");if(h)h.textContent="이 기기에는 나침반이 없어요"}},3000);
-    if(ok){if("ondeviceorientationabsolute" in window)window.addEventListener("deviceorientationabsolute",onHeading);window.addEventListener("deviceorientation",onHeading)}
-    else{const h=$("#arHead");if(h)h.textContent="나침반 권한 없음"}
-  }
-  if(!navigator.geolocation){const g=$("#arGps");if(g)g.textContent="위치 사용 불가";return}
-  ar.watch=navigator.geolocation.watchPosition(p=>{if(current())onPosition(p)},()=>{if(!current())return;const g=$("#arGps");if(g)g.textContent="위치 권한이 없어요";const l=$("#arList");if(l)l.innerHTML=`<div class="empty">위치 권한을 허용하면 가까운 등을 보여드려요.</div>`},
-  {enableHighAccuracy:true,maximumAge:2000,timeout:15000});
+  startLocation();
 }
 function onHeading(e){
   if(!ar.on)return;
@@ -3745,17 +3938,18 @@ function onHeading(e){
   const now=performance.now();if(now-ar.lastDraw>120){ar.lastDraw=now;arDraw()}
 }
 function onPosition(p){
-  const nl={lat:p.coords.latitude,lng:p.coords.longitude};ar.acc=p.coords.accuracy;
+  const nl={lat:p.coords.latitude,lng:p.coords.longitude};ar.acc=p.coords.accuracy;ar.locationError="";
+  // A stationary phone can lose its fix. Accuracy must be checked before jitter suppression.
+  const valid=Number.isFinite(ar.acc)&&ar.acc>=0&&Number.isFinite(nl.lat)&&Number.isFinite(nl.lng);
+  ar.coarse=!valid||ar.acc>POSITION_MAP_FOLLOW_MAX_M;
+  const g=$("#arGps");if(g)g.textContent=valid?`GPS ±${Math.round(ar.acc)}m${ar.acc>25?" (정확도 낮음)":""}`:"위치 확인 중";
+  if(ar.coarse){ar.pos=null;arList();arDraw();return}
   if(typeof p.coords.heading==="number"&&!isNaN(p.coords.heading)&&p.coords.speed>1.0&&(p.coords.accuracy||0)<=25){ar.gpsHeading=p.coords.heading;ar.gpsHeadAt=performance.now();
     // while walking, the GPS course is a second opinion on the compass: a steady disagreement means the compass is off
     if(ar.heading!=null&&!ar.frozen){const d=Math.abs(angDiff(ar.heading,p.coords.heading));ar.courseDiff=ar.courseDiff==null?d:ar.courseDiff*.6+d*.4;arCalCheck()}}
   // position: ignore GPS jitter smaller than a few metres, otherwise ease toward the new fix
   if(!ar.pos)ar.pos=nl;
   else{const d=distM(ar.pos,nl);if(d<Math.max(3,ar.acc*.15))return;const k=d>25?1:.4;ar.pos={lat:ar.pos.lat+(nl.lat-ar.pos.lat)*k,lng:ar.pos.lng+(nl.lng-ar.pos.lng)*k}}
-  const g=$("#arGps");if(g)g.textContent=`GPS ±${Math.round(ar.acc)}m${ar.acc>25?" (정확도 낮음)":""}`;
-  // a PC Wi-Fi/IP estimate cannot rank lights by distance: say so and point to the map instead of listing "54m" guesses
-  ar.coarse=!Number.isFinite(ar.acc)||ar.acc>POSITION_MAP_FOLLOW_MAX_M;
-  if(ar.coarse){ar.pos=null;arList();return}
   arList();arDraw();
 }
 /* Lights around the viewer, recomputed only when the position, a filter or the light data change — not on every draw
@@ -3771,6 +3965,7 @@ function arNear(){
 /* the list below the camera: rebuilt only when the set of lights changes; arrows and distances update in place */
 function arList(force){
   const box=$("#arList"),c=$("#arCount");if(!box)return;
+  if(ar.locationError){ar.listKey=null;if(c)c.textContent="";box.innerHTML=`<div class="empty">${esc(ar.locationError)}</div>`;return}
   // too coarse a position to rank lights (PC estimate, or a phone whose GPS is still settling): say so, whatever filter is tapped
   if(ar.coarse){ar.listKey=null;if(c)c.textContent="";box.innerHTML=DEV.field?`<div class="empty">GPS를 잡는 중이에요 (±${Math.round(ar.acc||0)}m). 하늘이 트인 곳에서 잠시 기다리세요.</div>`:`<div class="empty">현재 위치가 추정치(±${Math.round(ar.acc||0)}m)라 주변 등을 고를 수 없어요.<br><button class="btn sm" data-mapscope="filtered" style="margin-top:8px">지도에서 찾기</button></div>`;return}
   const near=arNear();if(c)c.textContent=`${near.length}개 (${ar.range}m 이내${ar.onlyOpen?", 조치 필요":""})`;
@@ -3792,7 +3987,13 @@ function arList(force){
 function arDraw(){
   const layer=$("#arLayer"),radar=$("#radar"),guide=$("#arGuide");if(!layer)return;
   const near=arNear();const H=ar.heading;
-  if(H==null){layer.innerHTML=`<div class="aredge" style="left:50%;transform:translateX(-50%)">${ar.pos?"나침반을 기다리는 중 — 휴대폰을 세워 주세요":"위치를 기다리는 중"}</div>`;ar.markerKeys=null;return}
+  if(!ar.pos||H==null){
+    const hint=!ar.pos?"위치를 기다리는 중":ar.compassUnavailable?"아래 목록에서 가까운 등을 선택하세요":"나침반을 기다리는 중 · 휴대폰을 세워 주세요";
+    layer.innerHTML=`<div class="aredge" style="left:50%;transform:translateX(-50%)">${hint}</div>`;ar.markerKeys=null;
+    if(guide){guide.hidden=true;guide.dataset.for=""}
+    if(radar)radar.innerHTML='<i class="me"></i>';
+    return;
+  }
   const hor=Math.min(.62,Math.max(.14,.48-((ar.pitch==null?90:ar.pitch)-90)/120));
   let left=0,right=0;const placed=[];const want=new Map();
   const tgt=ar.target?near.find(x=>x.l.id===ar.target):null;

@@ -3,6 +3,7 @@ function initializeOperations() {
   const api = {
     esc, fmtDT, can, state: () => S, firebase: () => FB && FB.fs, database: () => db,
     byId: id => (navigator.onLine === false && globalThis.DGFieldKit?.currentLight?.(id)) || byId(id), inDong, dongValues: () => ADONGS.map(d => 'a:' + d), dongOptions,
+    invalidateWorkCounts: () => { todayStrip.at = 0; },
     render: () => render(), toast, readAll: (...args) => listAllRecords(...args), readPage: (collection, options) => DGData.readPage(db, collection, { requireServer: !!FB, ...options }), getPhoto,
     openSection: key => openAdminSection(key),
     route: id => mapRoute(id),
@@ -46,6 +47,8 @@ function initializeOperations() {
     },
     activeDraft: () => draft, setDraft: value => { draft = value; }, drafts: () => DRAFTS, draftDirty, inspectionDraftKey,
     checks: () => CHECKS, suggestResult, newInspectionJob, commitInspectionJob,
+    inspectionError: (input, message) => showInspectionError(input, message),
+    refreshPendingStatus: () => refreshPendingStatus(),
     patrol: () => pt, preparePatrolJob, commitPatrolJob, finishPatrolJob,
     patrolKey: value => patrolDraftKey({ ...value, passed: new Map(value.passed || []) }),
     rememberPatrolJob: job => PATROL_JOBS.set(job.sessionId, job),
@@ -73,7 +76,7 @@ function initializeOperations() {
     const result = originalLight(id), memo = $('#iMemo'), head = $('#lightNav');
     if (memo) memo.insertAdjacentHTML('afterend', '<div id="dgDraftState" class="dg-save-state" role="status">' + (DGOffline.durable ? '입력한 점검 내용은 이 기기에 자동 보관돼요.' : '현재 창에서만 초안을 보관해요.') + '</div>');
     if (head) {
-      if (globalThis.DGAssetMaintenance && !(navigator.onLine === false && globalThis.DGFieldKit?.facility(id))) head.insertAdjacentHTML('afterend', DGAssetMaintenance.lightHTML(id));
+      if (globalThis.DGAssetMaintenance && !(navigator.onLine === false && globalThis.DGFieldKit?.facility(id))) $('#inspectionExtras')?.insertAdjacentHTML('beforeend', '<details class="inspection-extra"><summary>분전함·부품 이력</summary>' + DGAssetMaintenance.lightHTML(id) + '</details>');
       head.insertAdjacentHTML('beforeend', '<button type="button" data-fw="facility" data-id="' + esc(id) + '">통합 업무 이력</button>' + (can('admin') ? '<button type="button" data-dg="new-work" data-light-id="' + esc(id) + '">보수 작업 지시</button>' : ''));
       head.insertAdjacentHTML('afterend', '<div id="dgFacilityWorkSummary" class="panel" aria-live="polite">진행 중인 작업을 확인해요…</div>');
       DGWorkflows.renderSummary(id, document.getElementById('dgFacilityWorkSummary')).catch(e => toast(e.message));
@@ -97,7 +100,10 @@ function initializeOperations() {
     // Keep a visible location picker and its marker handlers when realtime data redraws the section.
     const regMapHost = key === 'reg' ? body.querySelector('#regMapPick:not([hidden])') : null;
     const regLocationHelp = key === 'reg' ? body.querySelector('#regLocHelp')?.textContent : null;
-    body.innerHTML = section.body(); DGIntegration.restoreForm(body, fields);
+    const workOptionsOpen = key === 'works' && body.querySelector('#woOptions')?.open;
+    body.innerHTML = section.body();
+    if (workOptionsOpen) body.querySelector('#woOptions')?.setAttribute('open', '');
+    DGIntegration.restoreForm(body, fields);
     if (regLocationHelp) { const help = body.querySelector('#regLocHelp'); if (help) help.textContent = regLocationHelp; }
     if (regMapHost) {
       const fresh = body.querySelector('#regMapPick');

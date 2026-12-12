@@ -95,9 +95,10 @@ const server = http.createServer((req, res) => {
 
     // 3c. show every facility at its coordinates and still offer a picker for nearby points.
     checks.push('묶어 보기 off shows every light at its coordinates');
-    const clusterToggle = page.locator('#mapLegend #mapCluster');
+    const clusterToggle = page.locator('.mapsearch #mapCluster');
     await clusterToggle.waitFor({ timeout: 5000 });
     assert.equal(await clusterToggle.textContent(), '묶어 보기');
+    assert.ok(await clusterToggle.evaluate(button => button.getBoundingClientRect().right <= innerWidth && button.getBoundingClientRect().bottom <= innerHeight), 'the cluster switch is reachable without scrolling');
     assert.equal(await clusterToggle.getAttribute('aria-pressed'), 'true');
     await page.evaluate(v => { gmap.setView(v.c, v.z, { animate: false }); drawMapMarkers(); }, overview);
     const assertDots = async () => {

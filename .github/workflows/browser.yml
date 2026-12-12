@@ -26,6 +26,7 @@ jobs:
           DONGGU_PLAYWRIGHT_MODULE: ${{ runner.temp }}/donggu-browser/node_modules/playwright
         run: |
           node scripts/field-browser-smoke.cjs
+          node scripts/field-ux-browser-smoke.cjs
           node scripts/integration-ui-smoke.cjs
           node scripts/operations-browser-smoke.cjs
           node scripts/brightness-smoke.cjs

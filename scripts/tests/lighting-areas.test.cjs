@@ -14,6 +14,21 @@ const near = (actual, expected, delta = 1e-7) => assert.ok(Math.abs(actual - exp
 const total = pieces => pieces.reduce((sum, p) => sum + p.fraction, 0);
 const excluded = pieces => pieces.filter(p => p.excluded).reduce((sum, p) => sum + p.fraction, 0);
 
+test('only a marked, reversible road boundary reopens in line mode', () => {
+  const route = [{ lat: 35.14, lng: 126.93 }, { lat: 35.1406, lng: 126.931 }, { lat: 35.1419, lng: 126.9311 }];
+  for (const width of [2, 12.25, 20, 100]) {
+    const vertices = Core.lineVertices(route, width);
+    const record = { ...polygon([]), vertices, operationId: 'lighting-area-line-v1-abc' };
+    assert.deepEqual(Core.editableLine(record), { points: route, width });
+    assert.equal(Core.editableLine({ ...record, operationId: 'lighting-area-op-old' }), null);
+    assert.equal(Core.editableLine({ ...record, operationId: undefined }), null);
+    assert.equal(Core.editableLine({ ...record, vertices: vertices.slice(1) }), null);
+    const changed = clone(record); changed.vertices[2].lat += .00001;
+    assert.equal(Core.editableLine(changed), null, 'an edited corner cannot silently become a line');
+    assert.deepEqual(Core.editableLine({ ...record, disabled: true, effect: 'include', reason: 'public_path' }), { points: route, width });
+  }
+});
+
 test('a circle removes only its actual intersection, including a narrow boundary sliver', () => {
   const ctx = Core.compile([named('mountain')]);
   const pieces = Core.splitSegment(ctx, xy(-50), xy(50));

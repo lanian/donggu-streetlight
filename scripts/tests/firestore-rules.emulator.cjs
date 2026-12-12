@@ -480,6 +480,25 @@ if (!process.env.FIRESTORE_EMULATOR_HOST) {
       assert.equal((await getDoc(doc(staff(), 'lightingAreas/mountain'))).data().disabled, false);
     });
 
+    test('a road corridor survives a Firestore round trip and a width-only revision, with its old receipt intact', async () => {
+      const core = require('../../app/lighting-area-core.js'), manager = admin(), reader = staff();
+      const points = [{ lat: 35.15, lng: 126.92 }, { lat: 35.15, lng: 126.921 }, { lat: 35.1505, lng: 126.922 }];
+      const area = (width, revision) => {
+        const shape = core.normalize({ label: '도로 시험 구간', reason: 'non_walkway', effect: 'exclude', disabled: false,
+          shape: 'polygon', radius: 0, vertices: core.lineVertices(points, width) });
+        return lightingArea({ ...shape, revision, updatedAt: revision * 1000, operationId: core.LINE_OPERATION + '-test-' + revision });
+      };
+      const initial = area(20, 1), revised = area(12, 2);
+      await assertSucceeds(areaWrite(manager, 'road', initial));
+      const read = async () => (await assertSucceeds(getDoc(doc(reader, 'lightingAreas/road')))).data();
+      assert.deepEqual(core.editableLine(await read()), { points, width: 20 });
+      await assertFails(areaWrite(reader, 'road', { ...revised, updatedBy: 'inspector-a' }));
+      await assertSucceeds(areaWrite(manager, 'road', revised));
+      assert.deepEqual(core.editableLine(await read()), { points, width: 12 });
+      const receipt = await assertSucceeds(getDoc(doc(reader, 'lightingAreaOperations/' + initial.operationId)));
+      assert.deepEqual(receipt.data().snapshot, initial);
+    });
+
     test('area schema checks every polygon vertex including the final allowed one and rejects invalid scopes', async () => {
       const manager = admin();
       const vertices = Array.from({ length: 32 }, (_, i) => ({ lat: 35.15 + Math.sin(i * Math.PI / 16) * .001, lng: 126.92 + Math.cos(i * Math.PI / 16) * .001 }));

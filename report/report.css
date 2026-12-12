@@ -44,4 +44,6 @@ label.ck{display:flex;gap:10px;align-items:flex-start;font-size:14px;margin-top:
 .official-assist *{box-sizing:border-box}
 .official-copy{padding-top:10px}.official-copy label{display:block;margin:12px 0 6px}.official-copy textarea{font-size:14px;line-height:1.6;min-height:174px;white-space:pre-wrap}
 .official-copy-buttons{margin-top:12px;flex-wrap:wrap}.official-copy-buttons>*{flex:1;min-width:165px}.official-copy-buttons .btn{font-size:14px;padding:12px}
+#officialPlateCopy,#officialPlateState{overflow-wrap:anywhere;white-space:normal}
+#officialPlateState:empty{display:none}
 #officialCopyState{min-height:1.5em}#officialFacilityState{overflow-wrap:anywhere}.official-entry strong{color:var(--ink)}

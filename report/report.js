@@ -15,12 +15,18 @@ function deliveryMode(){
   if(C.backend==="gateway"&&(local||(/^https:\/\//.test(C.gatewayUrl||"")&&C.appCheckSiteKey&&C.firestore&&C.firestore.projectId&&C.firestore.apiKey&&C.firestore.appId)))return "gateway";
   return String(C.sms||"").trim()||String(C.mail||"").trim()?"external":null;
 }
+function verifiedPlate(){
+  return officialRequested()&&st.lightId&&st.facility?.id===st.lightId?String(st.facility.code||"").trim():"";
+}
 function updateOfficialSummary(){
   if(!officialRequested())return;
   copyRevision++;
   const out=$("#officialSummary"),api=globalThis.DGOfficialHandoff;
   out.value=api?api.summary({code:st.code,lightId:st.lightId,facility:st.facility,issue:st.issue,desc:$("#desc").value}):"신고 안내를 불러오지 못했어요. 페이지를 다시 열어 주세요.";
   $("#officialCopy").disabled=!api;$("#officialCopyState").textContent="";
+  const plate=verifiedPlate(),button=$("#officialPlateCopy");
+  button.hidden=!plate;button.textContent=plate?plate+" 표찰 복사":"표찰 복사";
+  $("#officialPlateState").textContent="";
 }
 function configureOfficialLink(id,url,status=false){
   const link=$(id);link.hidden=status&&!url;
@@ -85,7 +91,9 @@ async function codeLookup(){
   if(!found.length){hint.textContent=officialRequested()?"대장에서 이 번호를 찾지 못했어요. 입력한 표찰은 메모로 복사하고 운영서비스에서 시설을 확인해 주세요.":"대장에서 이 번호를 찾지 못했어요. 표찰에 적힌 그대로라면 이대로 보내도 돼요.";return}
   const lead=document.createElement("div");lead.textContent=officialRequested()?"이 중에 있나요? 고르면 해당 시설의 표찰을 메모에 넣어요.":found.length===1&&found[0].key===codeKey(text)?"이 등이 맞나요? 누르면 이 등으로 신고해요.":"이 중에 있나요? 누르면 그 등으로 신고해요.";hint.appendChild(lead);
   const box=document.createElement("div");box.className="pick";
-  for(const l of found){const b=document.createElement("button");b.type="button";const t=document.createElement("b");t.textContent=l.code;const sm=document.createElement("small");sm.textContent=[l.kind,l.place].filter(Boolean).join(" · ");b.append(t,sm);
+  for(const l of found){const b=document.createElement("button");b.type="button";const t=document.createElement("b");t.textContent=l.code;const sm=document.createElement("small");const duplicates=found.filter(row=>row.key===l.key);
+    const number=l.lampId!=null&&String(l.lampId).trim()&&duplicates.filter(row=>row.lampId===l.lampId).length===1?"운영 시설번호 "+l.lampId:"대장 ID "+l.id;
+    sm.textContent=[l.kind,l.place,duplicates.length>1?number:""].filter(Boolean).join(" · ");b.append(t,sm);
     b.onclick=()=>{if(revision!==codeRevision||$("#codeIn").value!==text||$("#codeAsk").hidden)return;codeRevision++;st.lightId=/^[A-Za-z0-9_-]{1,120}$/.test(l.id)?l.id:null;st.facility=st.lightId?l:null;setCode(l.code);$("#codeConfirmed").hidden=!st.lightId;$("#officialFacilityState").textContent=l.lampId==null||String(l.lampId)===""?"표찰은 확인했어요. 운영 시설번호는 추정하지 않아요.":"운영 시설번호 "+String(l.lampId)+" · 링크에는 자동 전달하지 않아요.";hint.replaceChildren()};box.appendChild(b)}
   hint.appendChild(box);
 }
@@ -95,6 +103,14 @@ $("#codeIn").addEventListener("input",e=>{codeRevision++;st.lightId=null;st.faci
 $("#issues").innerHTML=ISSUES.map(i=>`<button type="button" aria-pressed="false">${i}</button>`).join("");
 $("#issues").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;st.issue=b.textContent;document.querySelectorAll("#issues button").forEach(x=>x.setAttribute("aria-pressed",x===b));updateOfficialSummary()});
 $("#desc").addEventListener("input",updateOfficialSummary);
+$("#officialPlateCopy").onclick=async()=>{
+  const plate=verifiedPlate(),revision=codeRevision;
+  if(!plate)return;
+  let message;
+  try{await navigator.clipboard.writeText(plate);message="표찰을 복사했어요. 운영서비스에서 붙여 넣으세요."}
+  catch{message="복사할 수 없어요. 운영서비스에 ‘"+plate+"’을 직접 입력해 주세요."}
+  if(revision===codeRevision&&plate===verifiedPlate())$("#officialPlateState").textContent=message;
+};
 $("#officialCopy").onclick=async()=>{if(!officialRequested()||!globalThis.DGOfficialHandoff)return;updateOfficialSummary();const text=$("#officialSummary").value,revision=copyRevision;try{await navigator.clipboard.writeText(text);if(revision!==copyRevision||!officialRequested())return;$("#officialCopyState").textContent="복사했어요. 운영서비스에 붙여 넣고 신고를 마쳐 주세요."}catch(e){if(revision!==copyRevision||!officialRequested())return;$("#officialSummary").focus();$("#officialSummary").select();$("#officialCopyState").textContent="자동 복사를 사용할 수 없어요. 선택된 메모를 직접 복사해 주세요. 운영서비스 링크는 그대로 사용할 수 있어요."}};
 if(officialRequested())resolveOfficialFacility();
 // photo: shrink to ~150 KB so it fits in one record

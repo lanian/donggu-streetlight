@@ -177,12 +177,16 @@ const HERE = { latitude: 35.1530952, longitude: 126.9217072 };
     // AR: a coarse fix stays explained whatever filter is tapped; a refused compass keeps its own reason
     await page.evaluate(() => { window.DeviceOrientationEvent.requestPermission = async () => 'denied'; openAR(); });
     await page.locator('#arList').waitFor();
+    await page.waitForFunction(() => ar.pos && ar.acc === 8 && !ar.coarse);
+    assert.ok(await page.locator('#arList [data-row]').count(), 'the first precise fix populated the list');
     await page.evaluate(() => onPosition({ coords: { latitude: 35.1530952, longitude: 126.9217072, accuracy: 900, heading: null, speed: 0 } }));
     assert.match(await page.locator('#arList').textContent(), /GPS를 잡는 중/);
     await page.evaluate(() => { ar.range = 100; arList(true); });
     assert.match(await page.locator('#arList').textContent(), /GPS를 잡는 중/, 'a filter tap does not replace the explanation with "no lights"');
     await page.waitForTimeout(3400);
     assert.equal(await page.locator('#arHead').textContent(), '나침반 권한 없음', 'the refused permission is not relabelled as a missing compass');
+    await page.evaluate(() => onPosition({ coords: { latitude: 35.1530952, longitude: 126.9217072, accuracy: 8, heading: null, speed: 0 } }));
+    assert.ok(await page.locator('#arList [data-row]').count(), 'an accurate fix at the same point restores nearby lights');
     await page.evaluate(() => { delete window.DeviceOrientationEvent.requestPermission; arStop(); });
     await settle(page);
     // a real GPS fix still judges the position

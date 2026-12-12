@@ -22,13 +22,25 @@
     el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', label);
     stack.push(entry); sync(); focus(entry);
   }
+  // A live redraw can replace the whole menu while its sheet is on top.
+  // Keep menu, counter and field shortcuts distinct even when they open the same section.
+  function returnTarget(trigger) {
+    if (trigger?.isConnected && visible(trigger)) return trigger;
+    const scope = ['.menu', '.todaystrip', '.field-work-strip', '#fieldDeparture'].find(s => trigger?.closest?.(s));
+    if (!scope) return null;
+    return [...document.querySelectorAll('#view ' + scope + ' button')].find(button =>
+      button.dataset.asec === trigger.dataset.asec &&
+      button.dataset.workShortcut === trigger.dataset.workShortcut &&
+      ('irunreviewed' in button.dataset) === ('irunreviewed' in trigger.dataset) && visible(button));
+  }
   function close(el) {
     const i = stack.findIndex(e => e.el === el);
     if (i < 0) return;
     const wasTop = i === stack.length - 1, entry = stack.splice(i, 1)[0];
     el.inert = false; sync();
     if (!wasTop) return;
-    if (entry.trigger?.isConnected && visible(entry.trigger)) entry.trigger.focus({ preventScroll: true });
+    const target = returnTarget(entry.trigger);
+    if (target) target.focus({ preventScroll: true });
     else if (stack.length) focus(stack.at(-1));
     else document.querySelector('nav [aria-selected="true"],.wrap button')?.focus({ preventScroll: true });
   }
@@ -61,5 +73,5 @@
       new MutationObserver(update).observe(el, { attributes: true, attributeFilter: ['hidden'] }); update();
     }
   });
-  window.DongguUI = { open, close, hasModal: () => stack.length > 0 };
+  window.DongguUI = { open, close, returnTarget, hasModal: () => stack.length > 0 };
 })();
